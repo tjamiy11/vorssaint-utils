@@ -54,7 +54,7 @@ struct NotchAgentsView: View {
         Group {
             if !waiting.isEmpty {
                 // What T3 Code waits for comes first, in full.
-                NotchAgentRequestsView(items: waiting) { attention.putAside(waiting) }
+                NotchAgentRequestsView(items: waiting, width: size.width) { attention.putAside(waiting) }
             } else if !usage.snapshot.loaded && codexAccounts.isEmpty {
                 VStack(spacing: 10) {
                     ProgressView().controlSize(.small)

@@ -1016,6 +1016,9 @@ final class NotchService: ObservableObject {
     /// The AI page is as tall as the cards it shows; nil while the logs are
     /// first read, when the page fills the island with its progress.
     private func agentsContentHeight(width: CGFloat) -> CGFloat? {
+        // What T3 waits for takes the page, as tall as it needs.
+        let requests = NotchAttention.shared.shown
+        if !requests.isEmpty { return NotchRequestLayout.height(requests, width: width) }
         let usage = AgentUsageService.shared.snapshot
         // Added Codex accounts have cards before, or without, any log.
         let accounts = NotchAgentSupport.showsCodexAccounts() ? CodexProfileLimitsService.shared.states.map(\.id) : []
@@ -4977,6 +4980,20 @@ final class NotchService: ObservableObject {
             NotchAttention.shared.requests()
                 .sink { [weak self] in self?.attentionPolled($0) }
                 .store(in: &subscriptions)
+            // The request page sizes the island to what it shows.
+            NotchAttention.shared.$list.combineLatest(NotchAttention.shared.$setAside)
+                // Published values arrive before they are stored: read the pair given.
+                .map { list, aside in
+                    list.items.filter { $0.waits && !aside.contains($0.request ?? $0.id) }
+                        .map { [$0.id, $0.detail, $0.request ?? ""] }
+                }
+                .removeDuplicates()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in
+                    guard let self, self.selected == .agents else { return }
+                    self.objectWillChange.send()
+                    self.refreshPresentation()
+                }.store(in: &subscriptions)
         }
         if enabled.contains(.calendar) {
             NotchCalendarService.shared.$countdown.removeDuplicates()

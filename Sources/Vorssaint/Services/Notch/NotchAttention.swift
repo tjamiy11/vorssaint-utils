@@ -145,3 +145,46 @@ final class NotchAttention: ObservableObject {
         }
     }
 }
+
+/// The request page's measures, shared by the view and the island's height.
+enum NotchRequestLayout {
+    static let verticalPadding: CGFloat = 10
+    static let horizontalPadding: CGFloat = 12
+    static let header: CGFloat = 16
+    static let headerGap: CGFloat = 8
+    static let itemGap: CGFloat = 12
+    static let titleRow: CGFloat = 18
+    static let rowGap: CGFloat = 6
+    static let detailLine: CGFloat = 14
+    static let detailInset: CGFloat = 6
+    static let detailSideInset: CGFloat = 8
+    static let maxDetailLines = 5
+    static let buttons: CGFloat = 22
+    /// A generous average width of an 11-point character, so text wraps no later than counted.
+    static let characterWidth: CGFloat = 6.7
+
+    /// Lines the request's text takes at `width`, at most `maxDetailLines`.
+    static func detailLines(_ text: String, width: CGFloat) -> Int {
+        guard !text.isEmpty else { return 0 }
+        let room = width - 2 * horizontalPadding - 2 * detailSideInset
+        let perLine = max(1, Int(room / characterWidth))
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+            .reduce(0) { $0 + max(1, ($1.count + perLine - 1) / perLine) }
+        return min(maxDetailLines, lines)
+    }
+
+    static func height(of item: NotchAttentionItem, width: CGFloat) -> CGFloat {
+        var height = titleRow
+        let lines = detailLines(item.detail, width: width)
+        if lines > 0 { height += rowGap + CGFloat(lines) * detailLine + 2 * detailInset }
+        if item.kind == .approval, item.request != nil { height += rowGap + buttons }
+        return height
+    }
+
+    /// The page's full height for `items`; the island caps it and the page scrolls past that.
+    static func height(_ items: [NotchAttentionItem], width: CGFloat) -> CGFloat {
+        guard !items.isEmpty else { return 0 }
+        let rows = items.reduce(0) { $0 + height(of: $1, width: width) } + CGFloat(items.count - 1) * itemGap
+        return 2 * verticalPadding + header + headerGap + rows
+    }
+}

@@ -13,6 +13,26 @@ enum NotchAttentionTests {
         opening(suite)
         finishedLogs(suite)
         responder(suite)
+        layout(suite)
+    }
+
+    private static func layout(_ suite: TestSuite) {
+        typealias L = NotchRequestLayout
+        suite.expect(L.detailLines("", width: 400) == 0 && L.detailLines("ls ~", width: 400) == 1,
+                     "a short command takes one line, none without text")
+        suite.expect(L.detailLines("a\nb\nc", width: 400) == 3, "each line of a script counts")
+        suite.expect(L.detailLines(String(repeating: "x", count: 120), width: 400) == 3, "a long line wraps")
+        suite.expect(L.detailLines(String(repeating: "x\n", count: 20), width: 400) == L.maxDetailLines,
+                     "a long script stops at five lines")
+        let approval = NotchAttentionItem(id: "a", kind: .approval, title: "t", url: nil, detail: "ls ~", request: "r1")
+        let question = NotchAttentionItem(id: "b", kind: .question, title: "t", url: nil, detail: "Which?")
+        let one = L.height([approval], width: 400)
+        suite.expect(one == 2 * L.verticalPadding + L.header + L.headerGap + L.titleRow
+                     + L.rowGap + L.detailLine + 2 * L.detailInset + L.rowGap + L.buttons,
+                     "one approval is as tall as its title, command and buttons")
+        suite.expect(L.height([question], width: 400) == one - L.rowGap - L.buttons, "a question has no buttons")
+        suite.expect(L.height([approval, question], width: 400) > one && L.height([], width: 400) == 0,
+                     "more requests make a taller page; none, no page")
     }
 
     private static func responder(_ suite: TestSuite) {

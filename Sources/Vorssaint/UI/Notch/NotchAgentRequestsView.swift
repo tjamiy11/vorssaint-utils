@@ -7,6 +7,8 @@ import SwiftUI
 /// question, with a way into the thread to answer it there.
 struct NotchAgentRequestsView: View {
     let items: [NotchAttentionItem]
+    /// The page's width, which sets where the request's text wraps.
+    let width: CGFloat
     let showCards: () -> Void
     /// Requests whose answer is on its way to T3, and the last failure per request.
     @State private var sending: Set<String> = []
@@ -14,7 +16,7 @@ struct NotchAgentRequestsView: View {
 
     var body: some View {
         NotchAgentCardChrome {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: NotchRequestLayout.headerGap) {
                 NotchAgentCardHeader(title: "Needs you", symbol: "hand.raised.fill", tint: .orange) {
                     Button(action: showCards) {
                         Text("All cards")
@@ -27,8 +29,9 @@ struct NotchAgentRequestsView: View {
                     .buttonStyle(.plain)
                     .help("Back to the usual cards until something new comes in")
                 }
+                .frame(height: NotchRequestLayout.header)
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: NotchRequestLayout.itemGap) {
                         ForEach(items) { request($0) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -39,7 +42,8 @@ struct NotchAgentRequestsView: View {
     }
 
     private func request(_ item: NotchAttentionItem) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let lines = NotchRequestLayout.detailLines(item.detail, width: width)
+        return VStack(alignment: .leading, spacing: NotchRequestLayout.rowGap) {
             HStack(spacing: 6) {
                 Text(item.title)
                     .font(.system(size: 12, weight: .semibold))
@@ -52,16 +56,18 @@ struct NotchAgentRequestsView: View {
                 Spacer(minLength: 4)
                 if let url = item.url { openButton(url, primary: item.kind != .approval).fixedSize() }
             }
-            if !item.detail.isEmpty {
+            .frame(height: NotchRequestLayout.titleRow)
+            if lines > 0 {
                 Text(item.detail)
                     .font(.system(size: 11, design: item.kind == .question ? .default : .monospaced))
                     .foregroundStyle(.white.opacity(0.88))
-                    .lineLimit(5)
+                    .lineLimit(lines)
                     .truncationMode(.tail)
                     .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, minHeight: CGFloat(lines) * NotchRequestLayout.detailLine,
+                           maxHeight: CGFloat(lines) * NotchRequestLayout.detailLine, alignment: .topLeading)
+                    .padding(.horizontal, NotchRequestLayout.detailSideInset)
+                    .padding(.vertical, NotchRequestLayout.detailInset)
                     .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             if item.kind == .approval, let request = item.request {
@@ -92,6 +98,7 @@ struct NotchAgentRequestsView: View {
                 decide(thread: thread, request: request, .accept)
             }
         }
+        .frame(height: NotchRequestLayout.buttons)
     }
 
     private func decisionButton(_ title: String, fill: Color, busy: Bool, action: @escaping () -> Void) -> some View {
