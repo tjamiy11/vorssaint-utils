@@ -667,6 +667,16 @@ private struct NotchAgentLiveCard: View {
         }
         .help(session.provider == .cursor ? session.provider.displayName : text.tokens(AgentFormat.tokens(session.tokens.total)) + " · "
               + text.cached(AgentFormat.percent(session.tokens.cacheHitRate ?? 0)))
+        // A session T3 Code started opens its thread there.
+        .contentShape(Rectangle())
+        .onTapGesture { openThread(session) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { openThread(session) }
+    }
+
+    private func openThread(_ session: AgentLiveSession) {
+        if let url = T3ThreadLink.url(forSessionLog: session.id) { NSWorkspace.shared.open(url) }
     }
 
     private func idleRow(_ provider: AgentProvider) -> some View {
