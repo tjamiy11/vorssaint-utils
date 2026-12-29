@@ -200,7 +200,7 @@ enum AntigravityAgentTests {
         suite.expect(!root.accepts(root.url.appending(path: "history.jsonl").path),
                      "Antigravity root never treats history.jsonl as a token log")
 
-        let suiteName = "vorssaint-antigravity-tests-\(UUID().uuidString)"
+        let suiteName = "com.vorssaint.tests.antigravity.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         var snapshot = AgentUsageSnapshot(loaded: true)
