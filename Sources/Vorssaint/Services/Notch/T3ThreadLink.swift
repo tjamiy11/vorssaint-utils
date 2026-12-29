@@ -24,6 +24,23 @@ enum T3ThreadLink {
         return url(environment: environment, thread: thread)
     }
 
+    private static var found: [String: URL] = [:]
+    private static var missed: [String: Date] = [:]
+
+    /// `url(forSessionLog:)` for views that redraw every second: a found link is
+    /// kept, and a session T3 does not know yet is asked again after 10 seconds.
+    @MainActor static func cachedURL(forSessionLog file: String, now: Date = Date()) -> URL? {
+        if let url = found[file] { return url }
+        if let last = missed[file], now.timeIntervalSince(last) < 10 { return nil }
+        guard let url = url(forSessionLog: file) else {
+            missed[file] = now
+            return nil
+        }
+        found[file] = url
+        missed[file] = nil
+        return url
+    }
+
     /// Delegated threads have ids like `thread:delegated-task:command%3A…`;
     /// T3 decodes the path, so every reserved character, `%` included, is escaped.
     static func url(environment: String, thread: String) -> URL? {

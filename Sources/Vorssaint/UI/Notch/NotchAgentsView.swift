@@ -647,6 +647,22 @@ private struct NotchAgentLiveCard: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 4)
+                if let url = T3ThreadLink.cachedURL(forSessionLog: session.id, now: now) {
+                    Button { NSWorkspace.shared.open(url) } label: {
+                        HStack(spacing: 2) {
+                            Text("T3")
+                            Image(systemName: "arrow.up.forward")
+                        }
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(.white.opacity(0.16), in: Capsule(style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open this thread in T3 Code")
+                    .accessibilityLabel("Open in T3 Code")
+                }
                 Text(AgentFormat.clock(now.timeIntervalSince(session.started)))
                     .font(.system(size: 11, weight: .medium))
                     .monospacedDigit()
@@ -676,7 +692,7 @@ private struct NotchAgentLiveCard: View {
     }
 
     private func openThread(_ session: AgentLiveSession) {
-        if let url = T3ThreadLink.url(forSessionLog: session.id) { NSWorkspace.shared.open(url) }
+        if let url = T3ThreadLink.cachedURL(forSessionLog: session.id) { NSWorkspace.shared.open(url) }
     }
 
     private func idleRow(_ provider: AgentProvider) -> some View {
