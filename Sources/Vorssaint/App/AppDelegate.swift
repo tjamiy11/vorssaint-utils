@@ -562,6 +562,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     /// Shown and not on its way out. A click on a panel that is fading out
     /// opens it again rather than being lost to the fade.
+    /// Whether the menu bar popover is on screen, which opening the island closes.
+    var isPopoverShown: Bool { popover.isShown }
+
     private var popoverIsOpen: Bool {
         popover.isShown && !popoverIsClosing
     }

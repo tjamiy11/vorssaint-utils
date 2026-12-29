@@ -610,27 +610,34 @@ private struct NotchAgentLiveCard: View {
     let snapshot: AgentUsageSnapshot
     let providers: [AgentProvider]
     let text: NotchAgentStrings
+    @ObservedObject private var attention = NotchAttention.shared
     @Environment(\.locale) private var locale
 
     var body: some View {
         let live = snapshot.live.filter { providers.contains($0.provider) }
+        let needed = attention.list.items
+        // What needs the person takes the live rows' places: two rows in all.
+        let room = max(0, 2 - needed.count)
+        let hidden = max(0, needed.count - 2) + max(0, live.count - room)
         NotchAgentCardChrome {
             VStack(alignment: .leading, spacing: 7) {
-                NotchAgentCardHeader(title: text.liveCard, symbol: NotchAgentCard.live.symbol,
-                                     tint: live.first?.provider.tint ?? .secondary) {
+                NotchAgentCardHeader(title: needed.isEmpty ? text.liveCard : "Needs you",
+                                     symbol: needed.isEmpty ? NotchAgentCard.live.symbol : "hand.raised.fill",
+                                     tint: needed.isEmpty ? live.first?.provider.tint ?? .secondary : .orange) {
                     HStack(spacing: 4) {
-                        if live.count > 2 { NotchAgentChip(text: "+\(live.count - 2)") }
+                        if hidden > 0 { NotchAgentChip(text: "+\(hidden)") }
                         if let first = live.first { NotchAgentPulse(tint: first.provider.tint, size: 5) }
                     }
                 }
-                if live.isEmpty {
+                if live.isEmpty && needed.isEmpty {
                     VStack(alignment: .leading, spacing: 5) {
                         ForEach(providers) { idleRow($0) }
                     }
                 } else {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         VStack(alignment: .leading, spacing: 5) {
-                            ForEach(live.prefix(2)) { row($0, now: context.date) }
+                            ForEach(needed.prefix(2)) { neededRow($0) }
+                            ForEach(live.prefix(room)) { row($0, now: context.date) }
                         }
                     }
                 }
@@ -647,22 +654,7 @@ private struct NotchAgentLiveCard: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 4)
-                if let url = T3ThreadLink.cachedURL(forSessionLog: session.id, now: now) {
-                    Button { NSWorkspace.shared.open(url) } label: {
-                        HStack(spacing: 2) {
-                            Text("T3")
-                            Image(systemName: "arrow.up.forward")
-                        }
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.9))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(.white.opacity(0.16), in: Capsule(style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Open this thread in T3 Code")
-                    .accessibilityLabel("Open in T3 Code")
-                }
+                if let url = T3ThreadLink.cachedURL(forSessionLog: session.id, now: now) { threadButton(url) }
                 Text(AgentFormat.clock(now.timeIntervalSince(session.started)))
                     .font(.system(size: 11, weight: .medium))
                     .monospacedDigit()
@@ -689,6 +681,40 @@ private struct NotchAgentLiveCard: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { openThread(session) }
+    }
+
+    private func neededRow(_ item: NotchAttentionItem) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 4) {
+                Text(item.title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                if let url = item.url { threadButton(url) }
+            }
+            Text(item.label)
+                .font(.system(size: 9.5))
+                .foregroundStyle(item.kind == .finished ? Color.secondary : .orange)
+                .lineLimit(1)
+        }
+    }
+
+    private func threadButton(_ url: URL) -> some View {
+        Button { NSWorkspace.shared.open(url) } label: {
+            HStack(spacing: 2) {
+                Text("T3")
+                Image(systemName: "arrow.up.forward")
+            }
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(.white.opacity(0.9))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(.white.opacity(0.16), in: Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help("Open this thread in T3 Code")
+        .accessibilityLabel("Open in T3 Code")
     }
 
     private func openThread(_ session: AgentLiveSession) {

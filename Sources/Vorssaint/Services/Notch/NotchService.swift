@@ -232,8 +232,13 @@ final class NotchService: ObservableObject {
     private var captureHover: ((Bool) -> Void)?
     private var captureClosesOnCollapse = false
     private var inside = false {
-        didSet { windowHost?.setPointerOver(inside) }
+        didSet {
+            windowHost?.setPointerOver(inside)
+            if inside { unattendedWork?.cancel() }
+        }
     }
+    /// Closes an island that opened by itself and was never visited.
+    private var unattendedWork: DispatchWorkItem?
     private var hoverEmphasized = false
     private var activitySelection = NotchActivitySelection()
     private var activityPickerMenuOpen = false
@@ -4968,6 +4973,11 @@ final class NotchService: ObservableObject {
                     self.refreshPresentation()
                 }.store(in: &subscriptions)
         }
+        if enabled.contains(.agents), NotchAgentSupport.isEnabled() {
+            NotchAttention.shared.requests()
+                .sink { [weak self] in self?.attentionPolled($0) }
+                .store(in: &subscriptions)
+        }
         if enabled.contains(.calendar) {
             NotchCalendarService.shared.$countdown.removeDuplicates()
                 .receive(on: DispatchQueue.main)
@@ -5051,12 +5061,16 @@ final class NotchService: ObservableObject {
         }
         switch event {
         case .finished(let provider, let duration, let cost, _, _):
-            show(NotchNotice(event: .agents, title: text.finished(provider.displayName),
-                             detail: [AgentFormat.duration(duration, locale: locale), cost > 0 ? AgentFormat.cost(cost) : ""]
-                                .filter { !$0.isEmpty }.joined(separator: " · "),
-                             symbol: provider.symbol, agent: provider))
-            // After the notice, the companion cheers the finished task.
-            reactMascot(.celebrate)
+            let notice = NotchNotice(event: .agents, title: text.finished(provider.displayName),
+                                     detail: [AgentFormat.duration(duration, locale: locale), cost > 0 ? AgentFormat.cost(cost) : ""]
+                                        .filter { !$0.isEmpty }.joined(separator: " · "),
+                                     symbol: provider.symbol, agent: provider)
+            NotchAttention.shared.finished(event) { [weak self] in
+                guard let self else { return }
+                if !self.pullDownAgents() { self.show(notice) }
+                // After the notice, the companion cheers the finished task.
+                self.reactMascot(.celebrate)
+            }
         case .limitWarning(let provider, let limit):
             show(NotchNotice(event: .agents, title: "\(provider.displayName) · \(window(limit))",
                              detail: NotchAgentSupport.limitShare(limit, display: NotchAgentSupport.limitDisplay(),
@@ -5072,6 +5086,65 @@ final class NotchService: ObservableObject {
             show(NotchNotice(event: .agents, title: text.budgetTitle, detail: amount, symbol: "dollarsign.circle.fill",
                              accessibilityDetail: text.costDescription(amount, partial: partial)))
         }
+    }
+
+    private func attentionPolled(_ requests: [T3PendingRequest]?) {
+        guard let item = NotchAttention.shared.update(requests).first, !pullDownAgents() else { return }
+        show(NotchNotice(event: .agents, title: item.title, detail: item.label, symbol: "hand.raised.fill"))
+    }
+
+    private var showsAgentsPage: Bool {
+        selected == .agents && !showingSections && !showingAppPanel && !showingCommandBar && selectedMetric == nil
+    }
+
+    /// Opens the island on AI Agents, first bringing it to the built-in display
+    /// when that one is set aside for them. False leaves the news to a notice.
+    private func pullDownAgents() -> Bool {
+        let allowed = UserDefaults.standard.bool(forKey: DefaultsKey.notchAgentsAutoOpen)
+            && acceptsUserInteraction && NotchSupport.routes(.agents)
+            // "Needs you" lives in the Live card; without it, only a notice tells.
+            && NotchAgentSupport.cards().contains(.live)
+        switch NotchAttentionOpening.of(allowed: allowed, expanded: expanded, showsAgentsPage: showsAgentsPage,
+                                        busy: peeking || dragPlaceholder || heldDrag || captureControls != nil
+                                            || keepsWorkingSurface
+                                            || (NSApp.delegate as? AppDelegate)?.isPopoverShown == true) {
+        case .alreadyShown:
+            // News arriving while an unvisited opening waits to close gets its full time.
+            if unattendedWork?.isCancelled == false, !inside { scheduleUnattendedClose() }
+            return true
+        case .notice: return false
+        case .open: break
+        }
+        if let builtIn = NSScreen.screens.first(where: { NotchAgentScope.of($0.notchDisplayID) == .agentsOnly }),
+           builtIn.notchDisplayID != displayID {
+            guard !fullscreenDisplays.contains(builtIn.notchDisplayID) else { return false }
+            move(to: builtIn)
+        }
+        guard showsSystemFeedback else { return false }
+        // A move brings the window back on the next turn; open after it.
+        DispatchQueue.main.async { [weak self] in self?.openUnattended() }
+        return true
+    }
+
+    private func openUnattended() {
+        guard acceptsSystemFeedback, !expanded else { return }
+        // No keyboard focus: the person may be typing elsewhere.
+        open(.agents, takeFocus: false, feedback: false)
+        guard expanded, !inside else { return }
+        scheduleUnattendedClose()
+    }
+
+    private func scheduleUnattendedClose() {
+        unattendedWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            // Reopened since by the person, it is theirs to close.
+            guard let self, self.openedByHover, NotchAttentionOpening.closesUnattended(
+                expanded: self.expanded, showsAgentsPage: self.showsAgentsPage, pinned: self.pinned,
+                pointerInside: self.inside) else { return }
+            self.collapse()
+        }
+        unattendedWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + NotchAttentionOpening.unattendedDelay, execute: work)
     }
 
     /// Shows the output's current level. False when there is no level to show.

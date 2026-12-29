@@ -4,11 +4,20 @@
 import Foundation
 import SQLite3
 
+/// A T3 Code thread waiting on the person: an approval or a question.
+struct T3PendingRequest: Equatable {
+    let id: String
+    let thread: String
+    let kind: String
+    let title: String
+    let url: URL?
+}
+
 /// Finds the T3 Code thread that drives an agent session, so a click on the
 /// session can open that thread. Covers Claude Code and Codex: T3 Code runs them
 /// itself and records each one's own session id next to its thread id.
 enum T3ThreadLink {
-    private static var userData: URL {
+    static var userData: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".t3/userdata")
     }
 
@@ -16,12 +25,44 @@ enum T3ThreadLink {
     /// or nil when T3 Code did not start that session.
     static func url(forSessionLog file: String) -> URL? {
         guard let native = nativeID(forSessionLog: file),
-              let environment = try? String(contentsOf: userData.appendingPathComponent("environment-id"), encoding: .utf8)
+              let thread = threadID(forNativeID: native, userData: userData)
+        else { return nil }
+        return url(thread: thread, userData: userData)
+    }
+
+    private static func url(thread: String, userData: URL) -> URL? {
+        guard let environment = try? String(contentsOf: userData.appendingPathComponent("environment-id"), encoding: .utf8)
                 .trimmingCharacters(in: .whitespacesAndNewlines),
-              !environment.isEmpty,
-              let thread = threadID(forNativeID: native)
+              !environment.isEmpty
         else { return nil }
         return url(environment: environment, thread: thread)
+    }
+
+    /// The thread behind the session log at `file`, with its title and link.
+    static func thread(forSessionLog file: String, userData: URL = userData) -> (id: String, title: String?, url: URL?)? {
+        guard let native = nativeID(forSessionLog: file),
+              let thread = threadID(forNativeID: native, userData: userData)
+        else { return nil }
+        let title = rows("""
+            SELECT title FROM orchestration_v2_projection_threads
+            WHERE thread_id = ? AND deleted_at IS NULL AND archived_at IS NULL
+            """, binding: thread, columns: 1, userData: userData)?.first?.first
+        return (thread, title, url(thread: thread, userData: userData))
+    }
+
+    /// Requests still waiting on the person, oldest first; nil when the
+    /// database could not be read, which says nothing about them.
+    static func pendingRequests(userData: URL = userData) -> [T3PendingRequest]? {
+        rows("""
+            SELECT r.runtime_request_id, r.thread_id, r.kind, t.title
+            FROM orchestration_v2_projection_runtime_requests r
+            JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
+            WHERE r.status = 'pending' AND t.deleted_at IS NULL AND t.archived_at IS NULL
+            ORDER BY r.created_at
+            """, columns: 4, userData: userData)?.map {
+            T3PendingRequest(id: $0[0], thread: $0[1], kind: $0[2], title: $0[3],
+                             url: url(thread: $0[1], userData: userData))
+        }
     }
 
     private static var found: [String: URL] = [:]
@@ -60,24 +101,36 @@ enum T3ThreadLink {
         return UUID(uuidString: id) == nil ? nil : id.lowercased()
     }
 
-    private static func threadID(forNativeID native: String) -> String? {
+    private static func threadID(forNativeID native: String, userData: URL) -> String? {
+        rows("""
+            SELECT thread_id FROM orchestration_v2_projection_provider_threads
+            WHERE json_valid(payload_json) AND json_extract(payload_json, '$.nativeThreadRef.nativeId') = ?
+              AND thread_id IS NOT NULL
+            ORDER BY updated_at DESC LIMIT 1
+            """, binding: native, columns: 1, userData: userData)?.first?.first
+    }
+
+    private static func rows(_ query: String, binding: String? = nil, columns: Int32, userData: URL) -> [[String]]? {
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
         let path = userData.appendingPathComponent("statev2.sqlite").path
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK else { return nil }
         sqlite3_busy_timeout(db, 200)
-        let query = """
-            SELECT thread_id FROM orchestration_v2_projection_provider_threads
-            WHERE json_valid(payload_json) AND json_extract(payload_json, '$.nativeThreadRef.nativeId') = ?
-              AND thread_id IS NOT NULL
-            ORDER BY updated_at DESC LIMIT 1
-            """
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, query, -1, &stmt, nil) == SQLITE_OK else { return nil }
         defer { sqlite3_finalize(stmt) }
-        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        sqlite3_bind_text(stmt, 1, native, -1, transient)
-        guard sqlite3_step(stmt) == SQLITE_ROW, let text = sqlite3_column_text(stmt, 0) else { return nil }
-        return String(cString: text)
+        if let binding {
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            sqlite3_bind_text(stmt, 1, binding, -1, transient)
+        }
+        var found: [[String]] = []
+        while true {
+            switch sqlite3_step(stmt) {
+            case SQLITE_ROW:
+                found.append((0..<columns).map { sqlite3_column_text(stmt, $0).map { String(cString: $0) } ?? "" })
+            case SQLITE_DONE: return found
+            default: return nil
+            }
+        }
     }
 }

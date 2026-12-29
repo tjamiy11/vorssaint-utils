@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Vorssaint
+
+import Combine
+import Foundation
+
+/// One thing the "Needs you" section names.
+struct NotchAttentionItem: Identifiable, Equatable {
+    enum Kind: Equatable { case approval, question, finished }
+
+    /// The T3 thread, or the session log when T3 did not start it.
+    let id: String
+    let kind: Kind
+    let title: String
+    let url: URL?
+    var expires: Date?
+
+    var label: String {
+        switch kind {
+        case .approval: "Approval"
+        case .question: "Question"
+        case .finished: "Finished"
+        }
+    }
+}
+
+/// One row per thread. A pending request stays until T3 resolves it, and a
+/// finished turn for two minutes.
+struct NotchAttentionList: Equatable {
+    static let finishedLifetime: TimeInterval = 120
+
+    private var waiting: [NotchAttentionItem] = []
+    private var done: [NotchAttentionItem] = []
+    private var seen: Set<String> = []
+
+    /// Requests first, then finished turns, newest first.
+    var items: [NotchAttentionItem] { waiting + done }
+
+    /// Takes T3's pending requests and returns the rows of those not seen before.
+    mutating func sync(_ requests: [T3PendingRequest]) -> [NotchAttentionItem] {
+        var rows: [NotchAttentionItem] = []
+        var new: [NotchAttentionItem] = []
+        for request in requests {
+            let row = NotchAttentionItem(id: request.thread, kind: request.kind == "user_input" ? .question : .approval,
+                                         title: request.title, url: request.url)
+            if !rows.contains(where: { $0.id == row.id }) { rows.append(row) }
+            if !seen.contains(request.id) { new.append(row) }
+        }
+        waiting = rows
+        seen = Set(requests.map(\.id))
+        done.removeAll { item in rows.contains { $0.id == item.id } }
+        return new
+    }
+
+    mutating func finish(id: String, title: String, url: URL?, now: Date) {
+        guard !waiting.contains(where: { $0.id == id }) else { return }
+        done.removeAll { $0.id == id }
+        done.insert(NotchAttentionItem(id: id, kind: .finished, title: title, url: url,
+                                       expires: now.addingTimeInterval(Self.finishedLifetime)), at: 0)
+    }
+
+    mutating func expire(now: Date) {
+        done.removeAll { ($0.expires ?? now) <= now }
+    }
+}
+
+/// What the island does when something needs the person.
+enum NotchAttentionOpening: Equatable {
+    case open, alreadyShown, notice
+
+    /// An island in use is left alone, and says so with a notice instead.
+    static func of(allowed: Bool, expanded: Bool, showsAgentsPage: Bool, busy: Bool) -> NotchAttentionOpening {
+        guard allowed else { return .notice }
+        if expanded { return showsAgentsPage ? .alreadyShown : .notice }
+        return busy ? .notice : .open
+    }
+
+    /// An island that opened by itself closes again if the pointer never came.
+    static let unattendedDelay: TimeInterval = 8
+
+    static func closesUnattended(expanded: Bool, showsAgentsPage: Bool, pinned: Bool, pointerInside: Bool) -> Bool {
+        expanded && showsAgentsPage && !pinned && !pointerInside
+    }
+}
+
+/// The "Needs you" rows. Main thread; the T3 database is polled on its own queue.
+final class NotchAttention: ObservableObject {
+    static let shared = NotchAttention()
+
+    @Published private(set) var list = NotchAttentionList()
+    private let queue = DispatchQueue(label: "com.vorssaint.t3-attention", qos: .utility)
+
+    /// T3's pending requests every two seconds, for as long as it is subscribed.
+    func requests() -> AnyPublisher<[T3PendingRequest]?, Never> {
+        Timer.publish(every: 2, on: .main, in: .common).autoconnect()
+            .receive(on: queue)
+            .map { _ in T3ThreadLink.pendingRequests() }
+            .receive(on: DispatchQueue.main)
+            .eraseToAnyPublisher()
+    }
+
+    /// Returns the rows that newly need the person.
+    func update(_ requests: [T3PendingRequest]?, now: Date = Date()) -> [NotchAttentionItem] {
+        var next = list
+        next.expire(now: now)
+        let new = requests.map { next.sync($0) } ?? []
+        if next != list { list = next }
+        return new
+    }
+
+    /// Looks the turn's thread up on the poll queue, lists it, then calls `listed` on main.
+    func finished(_ event: AgentUsageEvent, listed: @escaping () -> Void) {
+        guard case .finished(let provider, _, _, _, let project) = event else { return }
+        queue.async { [self] in
+            let file = AgentFinishedLogs.file(for: event)
+            let thread = file.flatMap { T3ThreadLink.thread(forSessionLog: $0) }
+            DispatchQueue.main.async { [self] in
+                list.finish(id: thread?.id ?? file ?? UUID().uuidString,
+                            title: thread?.title ?? (project.isEmpty ? provider.displayName : project),
+                            url: thread?.url, now: Date())
+                listed()
+            }
+        }
+    }
+}

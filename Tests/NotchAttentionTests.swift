@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Vorssaint
+
+import Foundation
+import SQLite3
+
+/// Pending T3 requests read from a database shaped like T3's, and the rules of
+/// the "Needs you" rows and the island opening by itself.
+enum NotchAttentionTests {
+    static func run(_ suite: TestSuite) {
+        database(suite)
+        list(suite)
+        opening(suite)
+        finishedLogs(suite)
+    }
+
+    private static func database(_ suite: TestSuite) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("t3-attention-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        suite.expect(T3ThreadLink.pendingRequests(userData: folder) == nil, "a missing T3 database reads as unknown")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? "env-1\n".write(to: folder.appendingPathComponent("environment-id"), atomically: true, encoding: .utf8)
+        var db: OpaquePointer?
+        // The writer stays open, as T3 does, so the reader meets a live WAL.
+        defer { sqlite3_close(db) }
+        sqlite3_open(folder.appendingPathComponent("statev2.sqlite").path, &db)
+        let script = """
+            PRAGMA journal_mode = WAL;
+            CREATE TABLE orchestration_v2_projection_runtime_requests (
+              runtime_request_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, node_id TEXT NOT NULL,
+              provider_turn_id TEXT, kind TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL,
+              resolved_at TEXT, payload_json TEXT NOT NULL);
+            CREATE TABLE orchestration_v2_projection_threads (
+              thread_id TEXT PRIMARY KEY, title TEXT NOT NULL, archived_at TEXT, deleted_at TEXT);
+            CREATE TABLE orchestration_v2_projection_provider_threads (
+              thread_id TEXT, updated_at TEXT, payload_json TEXT);
+            INSERT INTO orchestration_v2_projection_threads VALUES
+              ('thread:a', 'Fix login', NULL, NULL), ('thread:b', 'Plan trip', NULL, NULL),
+              ('thread:gone', 'Deleted', NULL, '2026-12-29'), ('thread:old', 'Archived', '2026-12-29', NULL);
+            INSERT INTO orchestration_v2_projection_runtime_requests VALUES
+              ('r2', 'thread:b', 'n', NULL, 'user_input', 'pending', '2026-12-29T10:00:02Z', NULL, '{}'),
+              ('r1', 'thread:a', 'n', NULL, 'command', 'pending', '2026-12-29T10:00:01Z', NULL, '{}'),
+              ('r3', 'thread:a', 'n', NULL, 'command', 'resolved', '2026-12-29T10:00:00Z', NULL, '{}'),
+              ('r4', 'thread:gone', 'n', NULL, 'command', 'pending', '2026-12-29T10:00:03Z', NULL, '{}'),
+              ('r5', 'thread:old', 'n', NULL, 'file-change', 'pending', '2026-12-29T10:00:04Z', NULL, '{}');
+            INSERT INTO orchestration_v2_projection_provider_threads VALUES
+              ('thread:a', '1', '{"nativeThreadRef":{"nativeId":"3a34f7f6-d213-44f2-aff1-1b807e326d49"}}');
+            """
+        suite.expect(sqlite3_exec(db, script, nil, nil, nil) == SQLITE_OK, "the T3 fixture database is written")
+        let pending = T3ThreadLink.pendingRequests(userData: folder)
+        suite.expect(pending?.map(\.id) == ["r1", "r2"], "only live threads' pending requests are read, oldest first")
+        suite.expect(pending?.first == T3PendingRequest(id: "r1", thread: "thread:a", kind: "command", title: "Fix login",
+                                                        url: URL(string: "t3code://threads/env-1/thread%3Aa")),
+                     "a pending request carries its thread's title and link")
+        let thread = T3ThreadLink.thread(forSessionLog: "/tmp/3a34f7f6-d213-44f2-aff1-1b807e326d49.jsonl", userData: folder)
+        suite.expect(thread?.id == "thread:a" && thread?.title == "Fix login"
+                     && thread?.url?.absoluteString == "t3code://threads/env-1/thread%3Aa",
+                     "a finished session's log leads to its thread")
+    }
+
+    private static func list(_ suite: TestSuite) {
+        func request(_ id: String, _ thread: String, kind: String = "command") -> T3PendingRequest {
+            T3PendingRequest(id: id, thread: thread, kind: kind, title: thread, url: nil)
+        }
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        var list = NotchAttentionList()
+        list.finish(id: "a", title: "a", url: nil, now: start)
+        let new = list.sync([request("r1", "a"), request("r2", "a"), request("r3", "b", kind: "user_input")])
+        suite.expect(list.items.map(\.id) == ["a", "b"] && list.items.map(\.kind) == [.approval, .question],
+                     "one row per thread, and a request replaces the thread's finished row")
+        suite.expect(new.count == 3 && list.sync([request("r1", "a")]).isEmpty, "a request is new only once")
+        list.finish(id: "a", title: "a", url: nil, now: start)
+        suite.expect(list.items.map(\.kind) == [.approval], "a waiting thread does not also read as finished")
+        list.expire(now: start.addingTimeInterval(3600))
+        suite.expect(list.items.map(\.id) == ["a"], "a request stays however long it waits")
+        _ = list.sync([])
+        suite.expect(list.items.isEmpty, "a resolved request leaves")
+        list.finish(id: "c", title: "c", url: nil, now: start)
+        list.finish(id: "d", title: "d", url: nil, now: start.addingTimeInterval(60))
+        list.finish(id: "c", title: "c", url: nil, now: start.addingTimeInterval(60))
+        suite.expect(list.items.map(\.id) == ["c", "d"], "finished rows are one per thread, newest first")
+        list.expire(now: start.addingTimeInterval(179))
+        suite.expect(list.items.count == 2, "a finished row lasts two minutes")
+        list.expire(now: start.addingTimeInterval(180))
+        suite.expect(list.items.isEmpty, "then it leaves")
+    }
+
+    private static func opening(_ suite: TestSuite) {
+        func opening(allowed: Bool = true, expanded: Bool = false, agents: Bool = false,
+                     busy: Bool = false) -> NotchAttentionOpening {
+            .of(allowed: allowed, expanded: expanded, showsAgentsPage: agents, busy: busy)
+        }
+        suite.expect(opening() == .open, "a resting island opens")
+        suite.expect(opening(expanded: true) == .notice, "another page in use is not taken over")
+        suite.expect(opening(expanded: true, agents: true) == .alreadyShown, "the AI page already shows it")
+        suite.expect(opening(allowed: false) == .notice && opening(busy: true) == .notice,
+                     "turned off or busy, only the notice shows")
+        func closes(expanded: Bool = true, agents: Bool = true, pinned: Bool = false, inside: Bool = false) -> Bool {
+            NotchAttentionOpening.closesUnattended(expanded: expanded, showsAgentsPage: agents,
+                                                   pinned: pinned, pointerInside: inside)
+        }
+        suite.expect(closes(), "an unvisited island closes")
+        suite.expect(!closes(expanded: false) && !closes(agents: false) && !closes(pinned: true) && !closes(inside: true),
+                     "a closed, repurposed, pinned or visited island is left alone")
+    }
+
+    private static func finishedLogs(_ suite: TestSuite) {
+        let store = AgentUsageStore()
+        store.reportsTransitions = true
+        let now = Date()
+        let events = store.apply([.turnBegan(now.addingTimeInterval(-33)), .turnEnded(now, completed: true, duration: 33)],
+                                 file: "/tmp/attention.jsonl", provider: .claude, tracksTurns: true, modified: now, now: now)
+        suite.expect(events.count == 1 && events.first.flatMap(AgentFinishedLogs.file) == "/tmp/attention.jsonl",
+                     "a finished turn remembers its log")
+    }
+}

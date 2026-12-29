@@ -154,6 +154,20 @@ struct AgentLiveSession: Equatable, Identifiable {
     var cost: Double
 }
 
+/// Which log each recent finished turn came from; the event does not say.
+enum AgentFinishedLogs {
+    private static let lock = NSLock()
+    private static var recent: [(event: AgentUsageEvent, file: String)] = []
+
+    static func note(_ event: AgentUsageEvent, file: String) {
+        lock.withLock { recent = recent.suffix(19) + [(event, file)] }
+    }
+
+    static func file(for event: AgentUsageEvent) -> String? {
+        lock.withLock { recent.last { $0.event == event }?.file }
+    }
+}
+
 /// Something worth a moment in the closed island.
 enum AgentUsageEvent: Equatable {
     case finished(provider: AgentProvider, duration: TimeInterval, cost: Double, tokens: Int, project: String)
