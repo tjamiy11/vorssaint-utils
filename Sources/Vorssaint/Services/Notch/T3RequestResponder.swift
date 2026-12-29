@@ -20,8 +20,9 @@ enum T3RequestResponder {
 
     /// Sends the decision; nil on success, otherwise what went wrong, in a few words.
     static func respond(thread: String, request: String, decision: Decision,
-                        userData: URL = T3ThreadLink.userData, token: String? = token()) async -> String? {
-        guard let token else { return "No T3 login in the Keychain" }
+                        userData: URL = T3ThreadLink.userData) async -> String? {
+        // The Keychain can be slow, or ask; never on the main thread.
+        guard let token = await Task.detached(operation: { Self.token() }).value else { return "No T3 login in the Keychain" }
         guard let base = serverBase(userData: userData) else { return "T3 is not running" }
         do {
             let ticket = try await webSocketTicket(base: base, token: token)
@@ -36,12 +37,36 @@ enum T3RequestResponder {
     // MARK: Parts, testable without T3
 
     /// The address T3's server listens on, from the file it writes at start.
-    static func serverBase(userData: URL) -> URL? {
+    /// The token goes only to this Mac: a host that is not one of its own
+    /// addresses reads as no server.
+    static func serverBase(userData: URL, localHosts: Set<String> = localHosts()) -> URL? {
         guard let data = try? Data(contentsOf: userData.appendingPathComponent("server-runtime.json")),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let origin = object["origin"] as? String
+              let origin = object["origin"] as? String,
+              let url = URL(string: origin), ["http", "https"].contains(url.scheme ?? ""),
+              let host = url.host?.lowercased(), localHosts.contains(host)
         else { return nil }
-        return URL(string: origin)
+        return url
+    }
+
+    /// `localhost` and every address on this Mac's network interfaces.
+    static func localHosts() -> Set<String> {
+        var hosts: Set<String> = ["localhost"]
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0, let first = list else { return hosts }
+        defer { freeifaddrs(list) }
+        for entry in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            guard let address = entry.pointee.ifa_addr,
+                  [sa_family_t(AF_INET), sa_family_t(AF_INET6)].contains(address.pointee.sa_family) else { continue }
+            var name = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            let length = socklen_t(address.pointee.sa_family == sa_family_t(AF_INET)
+                                   ? MemoryLayout<sockaddr_in>.size : MemoryLayout<sockaddr_in6>.size)
+            guard getnameinfo(address, length, &name, socklen_t(name.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
+            // IPv6 link-local addresses carry `%interface` and repeat across interfaces: left out.
+            let text = String(cString: name)
+            if !text.contains("%") { hosts.insert(text.lowercased()) }
+        }
+        return hosts
     }
 
     static func socketURL(base: URL, ticket: String) -> URL? {

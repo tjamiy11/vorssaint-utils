@@ -32,7 +32,7 @@ struct NotchAgentRequestsView: View {
                 .frame(height: NotchRequestLayout.header)
                 ScrollView {
                     VStack(alignment: .leading, spacing: NotchRequestLayout.itemGap) {
-                        ForEach(items) { request($0) }
+                        ForEach(items, id: \.rowID) { request($0) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -54,23 +54,23 @@ struct NotchAgentRequestsView: View {
                     .foregroundStyle(.orange)
                     .fixedSize()
                 Spacer(minLength: 4)
-                if let url = item.url { openButton(url, primary: item.kind != .approval).fixedSize() }
+                if let url = item.url { openButton(url, primary: !item.decides).fixedSize() }
             }
             .frame(height: NotchRequestLayout.titleRow)
             if lines > 0 {
                 Text(item.detail)
                     .font(.system(size: 11, design: item.kind == .question ? .default : .monospaced))
                     .foregroundStyle(.white.opacity(0.88))
-                    .lineLimit(lines)
-                    .truncationMode(.tail)
+                    // Never cut short: what is approved is read in full, and the page scrolls.
+                    .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, minHeight: CGFloat(lines) * NotchRequestLayout.detailLine,
-                           maxHeight: CGFloat(lines) * NotchRequestLayout.detailLine, alignment: .topLeading)
+                           alignment: .topLeading)
                     .padding(.horizontal, NotchRequestLayout.detailSideInset)
                     .padding(.vertical, NotchRequestLayout.detailInset)
                     .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
-            if item.kind == .approval, let request = item.request {
+            if item.decides, let request = item.request {
                 decisionRow(thread: item.id, request: request)
             }
         }

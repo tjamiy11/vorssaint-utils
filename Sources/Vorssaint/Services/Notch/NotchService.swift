@@ -964,7 +964,8 @@ final class NotchService: ObservableObject {
     /// detail, app panel, capture or media editor in front of the page.
     func previewSize(for module: NotchModule) -> CGSize {
         pageSize(in: previewGeometry(for: module), module: module, detail: false, panel: false, detailHeight: nil, musicExtraHeight: 0,
-                 fileMediaHeight: nil, toolCount: QuickLauncherService.shared.visibleItems.count, capturePreviewHeight: nil)
+                 fileMediaHeight: nil, toolCount: QuickLauncherService.shared.visibleItems.count, capturePreviewHeight: nil,
+                 preview: true)
     }
 
     /// The island around a previewed section, with the top row its page has.
@@ -994,7 +995,7 @@ final class NotchService: ObservableObject {
 
     private func pageSize(in geometry: NotchGeometry, module: NotchModule, detail: Bool, panel: Bool,
                           detailHeight: CGFloat?, musicExtraHeight: CGFloat, fileMediaHeight: CGFloat?, toolCount: Int?,
-                          capturePreviewHeight: CGFloat?) -> CGSize {
+                          capturePreviewHeight: CGFloat?, preview: Bool = false) -> CGSize {
         let controls = NotchSupport.controls()
         let sliders = controls.filter(\.isLevel).count
         let shortcuts = controls.filter { !$0.isLevel && $0 != .music }.count
@@ -1010,14 +1011,14 @@ final class NotchService: ObservableObject {
                                      timerMode: NotchTimerService.shared.session.hasSession
                                         ? NotchTimerService.shared.session.mode : NotchTimerSupport.savedMode(),
                                      agentsHeight: module == .agents && !detail && !panel
-                                        ? agentsContentHeight(width: geometry.contentWidth) : nil)
+                                        ? agentsContentHeight(width: geometry.contentWidth, requests: !preview) : nil)
     }
 
     /// The AI page is as tall as the cards it shows; nil while the logs are
     /// first read, when the page fills the island with its progress.
-    private func agentsContentHeight(width: CGFloat) -> CGFloat? {
-        // What T3 waits for takes the page, as tall as it needs.
-        let requests = NotchAttention.shared.shown
+    private func agentsContentHeight(width: CGFloat, requests showsRequests: Bool) -> CGFloat? {
+        // What T3 waits for takes the page, as tall as it needs; a preview shows the cards.
+        let requests = showsRequests ? NotchAttention.shared.shown : []
         if !requests.isEmpty { return NotchRequestLayout.height(requests, width: width) }
         let usage = AgentUsageService.shared.snapshot
         // Added Codex accounts have cards before, or without, any log.
@@ -4984,8 +4985,8 @@ final class NotchService: ObservableObject {
             NotchAttention.shared.$list.combineLatest(NotchAttention.shared.$setAside)
                 // Published values arrive before they are stored: read the pair given.
                 .map { list, aside in
-                    list.items.filter { $0.waits && !aside.contains($0.request ?? $0.id) }
-                        .map { [$0.id, $0.detail, $0.request ?? ""] }
+                    list.requests.filter { !aside.contains($0.rowID) }
+                        .map { [$0.id, $0.detail, $0.rowID] }
                 }
                 .removeDuplicates()
                 .receive(on: DispatchQueue.main)

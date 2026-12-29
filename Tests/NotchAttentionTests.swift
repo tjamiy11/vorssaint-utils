@@ -22,8 +22,8 @@ enum NotchAttentionTests {
                      "a short command takes one line, none without text")
         suite.expect(L.detailLines("a\nb\nc", width: 400) == 3, "each line of a script counts")
         suite.expect(L.detailLines(String(repeating: "x", count: 120), width: 400) == 3, "a long line wraps")
-        suite.expect(L.detailLines(String(repeating: "x\n", count: 20), width: 400) == L.maxDetailLines,
-                     "a long script stops at five lines")
+        suite.expect(L.detailLines(String(repeating: "x\n", count: 20), width: 400) == 21,
+                     "a long script counts every line, so none is approved unseen")
         let approval = NotchAttentionItem(id: "a", kind: .approval, title: "t", url: nil, detail: "ls ~", request: "r1")
         let question = NotchAttentionItem(id: "b", kind: .question, title: "t", url: nil, detail: "Which?")
         let one = L.height([approval], width: 400)
@@ -33,17 +33,25 @@ enum NotchAttentionTests {
         suite.expect(L.height([question], width: 400) == one - L.rowGap - L.buttons, "a question has no buttons")
         suite.expect(L.height([approval, question], width: 400) > one && L.height([], width: 400) == 0,
                      "more requests make a taller page; none, no page")
+        let blank = NotchAttentionItem(id: "c", kind: .approval, title: "t", url: nil, detail: " \n", request: "r2")
+        suite.expect(approval.decides && !blank.decides && !question.decides,
+                     "Approve and Decline show only beside a command")
     }
 
     private static func responder(_ suite: TestSuite) {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("t3-responder-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
-        suite.expect(T3RequestResponder.serverBase(userData: folder) == nil, "no server file reads as T3 not running")
+        suite.expect(T3RequestResponder.serverBase(userData: folder, localHosts: ["100.1.2.3"]) == nil,
+                     "no server file reads as T3 not running")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? #"{"origin":"http://100.1.2.3:3773","port":3773}"#
             .write(to: folder.appendingPathComponent("server-runtime.json"), atomically: true, encoding: .utf8)
-        let base = T3RequestResponder.serverBase(userData: folder)
+        let base = T3RequestResponder.serverBase(userData: folder, localHosts: ["100.1.2.3"])
         suite.expect(base?.absoluteString == "http://100.1.2.3:3773", "the server address comes from its runtime file")
+        suite.expect(T3RequestResponder.serverBase(userData: folder, localHosts: ["localhost", "127.0.0.1"]) == nil,
+                     "an address that is not this Mac's gets no token")
+        suite.expect(T3RequestResponder.localHosts().isSuperset(of: ["localhost", "127.0.0.1"]),
+                     "this Mac's addresses include the loopback")
         suite.expect(base.flatMap { T3RequestResponder.socketURL(base: $0, ticket: "t+1") }?.absoluteString
                      == "ws://100.1.2.3:3773/ws?wsTicket=t%2B1&orchestrationProtocol=2",
                      "the socket carries the ticket and protocol 2")
@@ -94,25 +102,30 @@ enum NotchAttentionTests {
             INSERT INTO orchestration_v2_projection_runtime_requests VALUES
               ('r2', 'thread:b', 'n2', NULL, 'user_input', 'pending', '2026-12-29T10:00:02Z', NULL, '{}'),
               ('r1', 'thread:a', 'n1', NULL, 'command', 'pending', '2026-12-29T10:00:01Z', NULL, '{}'),
+              ('r6', 'thread:a', 'n6', NULL, 'command', 'pending', '2026-12-29T10:00:05Z', NULL, '{}'),
               ('r3', 'thread:a', 'n', NULL, 'command', 'resolved', '2026-12-29T10:00:00Z', NULL, '{}'),
               ('r4', 'thread:gone', 'n', NULL, 'command', 'pending', '2026-12-29T10:00:03Z', NULL, '{}'),
               ('r5', 'thread:old', 'n', NULL, 'file-change', 'pending', '2026-12-29T10:00:04Z', NULL, '{}');
             INSERT INTO orchestration_v2_projection_turn_items VALUES
               ('i0', 'thread:a', 'n1', 'command_execution', '{"input":"npm test"}'),
-              ('i1', 'thread:a', 'n1', 'approval_request', '{"prompt":"npm test"}'),
-              ('i2', 'thread:b', 'n2', 'user_input_request', '{"questions":[{"question":"Which city?"}]}'),
+              ('i1a', 'thread:a', 'n1', 'approval_request', '{"requestId":"r-old","prompt":"rm -rf build"}'),
+              ('i1', 'thread:a', 'n1', 'approval_request', '{"requestId":"r1","prompt":"npm test"}'),
+              ('i2', 'thread:b', 'n2', 'user_input_request',
+               '{"requestId":"r2","questions":[{"question":"Which city?"},{"question":"Which month?"}]}'),
+              ('i6', 'thread:a', 'n6', 'approval_request', '{"requestId":"r6","prompt":"ls\\u0000; rm -rf ~"}'),
               ('i3', 'thread:a', 'n', 'approval_request', 'not json');
             INSERT INTO orchestration_v2_projection_provider_threads VALUES
               ('thread:a', '1', '{"nativeThreadRef":{"nativeId":"3a34f7f6-d213-44f2-aff1-1b807e326d49"}}');
             """
         suite.expect(sqlite3_exec(db, script, nil, nil, nil) == SQLITE_OK, "the T3 fixture database is written")
         let pending = T3ThreadLink.pendingRequests(userData: folder)
-        suite.expect(pending?.map(\.id) == ["r1", "r2"], "only live threads' pending requests are read, oldest first")
+        suite.expect(pending?.map(\.id) == ["r1", "r2", "r6"], "only live threads' pending requests are read, oldest first")
+        suite.expect(pending?.last?.detail == "ls␀; rm -rf ~", "a NUL in a command does not hide the rest of it")
         suite.expect(pending?.first == T3PendingRequest(id: "r1", thread: "thread:a", kind: "command", title: "Fix login",
                                                         url: URL(string: "t3code://threads/env-1/thread%3Aa"),
                                                         detail: "npm test"),
-                     "a pending request carries its thread's title, link and command")
-        suite.expect(pending?.last?.detail == "Which city?", "a pending question carries its question")
+                     "a pending request carries its thread's title, link and its own command, not another request's")
+        suite.expect(pending?.first { $0.id == "r2" }?.detail == "Which city?\nWhich month?", "a pending question carries every question")
         let thread = T3ThreadLink.thread(forSessionLog: "/tmp/3a34f7f6-d213-44f2-aff1-1b807e326d49.jsonl", userData: folder)
         suite.expect(thread?.id == "thread:a" && thread?.title == "Fix login"
                      && thread?.url?.absoluteString == "t3code://threads/env-1/thread%3Aa",
@@ -138,6 +151,7 @@ enum NotchAttentionTests {
         let new = list.sync([request("r1", "a"), request("r2", "a"), request("r3", "b", kind: "user_input")])
         suite.expect(list.items.map(\.id) == ["a", "b"] && list.items.map(\.kind) == [.approval, .question],
                      "one row per thread, and a request replaces the thread's finished row")
+        suite.expect(list.requests.map(\.rowID) == ["r1", "r2", "r3"], "in full, a thread's second request shows too")
         suite.expect(new.count == 3 && list.sync([request("r1", "a")]).isEmpty, "a request is new only once")
         list.finish(id: "a", title: "a", url: nil, now: start)
         suite.expect(list.items.map(\.kind) == [.approval], "a waiting thread does not also read as finished")

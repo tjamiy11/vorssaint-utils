@@ -58,9 +58,11 @@ enum T3ThreadLink {
         rows("""
             SELECT r.runtime_request_id, r.thread_id, r.kind, t.title,
               COALESCE((SELECT COALESCE(json_extract(i.payload_json, '$.prompt'),
-                                        json_extract(i.payload_json, '$.questions[0].question'))
+                                        (SELECT group_concat(json_extract(q.value, '$.question'), char(10))
+                                         FROM json_each(i.payload_json, '$.questions') q))
                         FROM orchestration_v2_projection_turn_items i
                         WHERE i.node_id = r.node_id AND i.thread_id = r.thread_id AND json_valid(i.payload_json)
+                          AND json_extract(i.payload_json, '$.requestId') = r.runtime_request_id
                           AND i.type = CASE r.kind WHEN 'user_input' THEN 'user_input_request'
                                                    ELSE 'approval_request' END
                         LIMIT 1), '')
@@ -119,6 +121,14 @@ enum T3ThreadLink {
             """, binding: native, columns: 1, userData: userData)?.first?.first
     }
 
+    /// The column's whole text: a NUL inside it shows as ␀ instead of ending it early.
+    private static func text(_ stmt: OpaquePointer?, _ column: Int32) -> String {
+        guard let bytes = sqlite3_column_text(stmt, column) else { return "" }
+        let count = Int(sqlite3_column_bytes(stmt, column))
+        return String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
+            .replacingOccurrences(of: "\u{0}", with: "␀")
+    }
+
     private static func rows(_ query: String, binding: String? = nil, columns: Int32, userData: URL) -> [[String]]? {
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
@@ -136,7 +146,7 @@ enum T3ThreadLink {
         while true {
             switch sqlite3_step(stmt) {
             case SQLITE_ROW:
-                found.append((0..<columns).map { sqlite3_column_text(stmt, $0).map { String(cString: $0) } ?? "" })
+                found.append((0..<columns).map { text(stmt, $0) })
             case SQLITE_DONE: return found
             default: return nil
             }

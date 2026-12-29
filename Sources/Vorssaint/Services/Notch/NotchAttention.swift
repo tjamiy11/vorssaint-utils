@@ -20,6 +20,12 @@ struct NotchAttentionItem: Identifiable, Equatable {
     var request: String?
 
     var waits: Bool { kind != .finished }
+    /// One per request, where `id` is one per thread.
+    var rowID: String { request ?? id }
+    /// Approve and Decline show only beside the command they answer.
+    var decides: Bool {
+        kind == .approval && request != nil && !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var label: String {
         switch kind {
@@ -30,8 +36,8 @@ struct NotchAttentionItem: Identifiable, Equatable {
     }
 }
 
-/// One row per thread. A pending request stays until T3 resolves it, and a
-/// finished turn for two minutes.
+/// One row per thread in the compact list, and every pending request in full.
+/// A pending request stays until T3 resolves it, and a finished turn for two minutes.
 struct NotchAttentionList: Equatable {
     static let finishedLifetime: TimeInterval = 120
 
@@ -39,8 +45,14 @@ struct NotchAttentionList: Equatable {
     private var done: [NotchAttentionItem] = []
     private var seen: Set<String> = []
 
-    /// Requests first, then finished turns, newest first.
-    var items: [NotchAttentionItem] { waiting + done }
+    /// One row per thread: requests first, then finished turns, newest first.
+    var items: [NotchAttentionItem] {
+        var threads: Set<String> = []
+        return waiting.filter { threads.insert($0.id).inserted } + done
+    }
+
+    /// Every pending request, oldest first, a thread's second one included.
+    var requests: [NotchAttentionItem] { waiting }
 
     /// Takes T3's pending requests and returns the rows of those not seen before.
     mutating func sync(_ requests: [T3PendingRequest]) -> [NotchAttentionItem] {
@@ -50,7 +62,7 @@ struct NotchAttentionList: Equatable {
             let row = NotchAttentionItem(id: request.thread, kind: request.kind == "user_input" ? .question : .approval,
                                          title: request.title, url: request.url, detail: request.detail,
                                          request: request.id)
-            if !rows.contains(where: { $0.id == row.id }) { rows.append(row) }
+            rows.append(row)
             if !seen.contains(request.id) { new.append(row) }
         }
         waiting = rows
@@ -100,11 +112,11 @@ final class NotchAttention: ObservableObject {
 
     /// The requests still to show in full.
     var shown: [NotchAttentionItem] {
-        list.items.filter { $0.waits && !setAside.contains($0.request ?? $0.id) }
+        list.requests.filter { !setAside.contains($0.rowID) }
     }
 
     func putAside(_ items: [NotchAttentionItem]) {
-        setAside.formUnion(items.map { $0.request ?? $0.id })
+        setAside.formUnion(items.map(\.rowID))
     }
     private let queue = DispatchQueue(label: "com.vorssaint.t3-attention", qos: .utility)
 
@@ -158,26 +170,25 @@ enum NotchRequestLayout {
     static let detailLine: CGFloat = 14
     static let detailInset: CGFloat = 6
     static let detailSideInset: CGFloat = 8
-    static let maxDetailLines = 5
     static let buttons: CGFloat = 22
     /// A generous average width of an 11-point character, so text wraps no later than counted.
     static let characterWidth: CGFloat = 6.7
 
-    /// Lines the request's text takes at `width`, at most `maxDetailLines`.
+    /// Lines the request's text takes at `width`, every one: nothing is approved unseen.
     static func detailLines(_ text: String, width: CGFloat) -> Int {
         guard !text.isEmpty else { return 0 }
         let room = width - 2 * horizontalPadding - 2 * detailSideInset
         let perLine = max(1, Int(room / characterWidth))
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
             .reduce(0) { $0 + max(1, ($1.count + perLine - 1) / perLine) }
-        return min(maxDetailLines, lines)
+        return lines
     }
 
     static func height(of item: NotchAttentionItem, width: CGFloat) -> CGFloat {
         var height = titleRow
         let lines = detailLines(item.detail, width: width)
         if lines > 0 { height += rowGap + CGFloat(lines) * detailLine + 2 * detailInset }
-        if item.kind == .approval, item.request != nil { height += rowGap + buttons }
+        if item.decides { height += rowGap + buttons }
         return height
     }
 
