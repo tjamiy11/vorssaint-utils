@@ -8,6 +8,9 @@ import SwiftUI
 struct NotchAgentRequestsView: View {
     let items: [NotchAttentionItem]
     let showCards: () -> Void
+    /// Requests whose answer is on its way to T3, and the last failure per request.
+    @State private var sending: Set<String> = []
+    @State private var failures: [String: String] = [:]
 
     var body: some View {
         NotchAgentCardChrome {
@@ -47,7 +50,7 @@ struct NotchAgentRequestsView: View {
                     .foregroundStyle(.orange)
                     .fixedSize()
                 Spacer(minLength: 4)
-                if let url = item.url { openButton(url).fixedSize() }
+                if let url = item.url { openButton(url, primary: item.kind != .approval).fixedSize() }
             }
             if !item.detail.isEmpty {
                 Text(item.detail)
@@ -61,21 +64,75 @@ struct NotchAgentRequestsView: View {
                     .padding(.vertical, 6)
                     .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
+            if item.kind == .approval, let request = item.request {
+                decisionRow(thread: item.id, request: request)
+            }
         }
         .accessibilityElement(children: .contain)
     }
 
-    private func openButton(_ url: URL) -> some View {
+    /// Approve and Decline, sent straight to T3; the row leaves once T3 has it.
+    private func decisionRow(thread: String, request: String) -> some View {
+        let busy = sending.contains(request)
+        return HStack(spacing: 6) {
+            if let failure = failures[request] {
+                Text(failure)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.red.opacity(0.9))
+                    .lineLimit(2)
+                    .help(failure)
+            } else if busy {
+                ProgressView().controlSize(.mini)
+            }
+            Spacer(minLength: 4)
+            decisionButton("Decline", fill: .white.opacity(0.14), busy: busy) {
+                decide(thread: thread, request: request, .decline)
+            }
+            decisionButton("Approve", fill: .green.opacity(0.8), busy: busy) {
+                decide(thread: thread, request: request, .accept)
+            }
+        }
+    }
+
+    private func decisionButton(_ title: String, fill: Color, busy: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .background(fill, in: Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+        .opacity(busy ? 0.5 : 1)
+        .fixedSize()
+    }
+
+    private func decide(thread: String, request: String, _ decision: T3RequestResponder.Decision) {
+        // One answer per request: the buttons stay off until T3's next poll
+        // takes the row away, and come back only if sending failed.
+        guard sending.insert(request).inserted else { return }
+        failures[request] = nil
+        Task { @MainActor in
+            let failure = await T3RequestResponder.respond(thread: thread, request: request, decision: decision)
+            guard let failure else { return }
+            sending.remove(request)
+            failures[request] = failure
+        }
+    }
+
+    private func openButton(_ url: URL, primary: Bool) -> some View {
         Button { NSWorkspace.shared.open(url) } label: {
             HStack(spacing: 3) {
-                Text("Answer in T3")
+                Text(primary ? "Answer in T3" : "Open in T3")
                 Image(systemName: "arrow.up.forward")
             }
             .font(.system(size: 10, weight: .bold))
             .foregroundStyle(.white)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(Color.orange.opacity(0.85), in: Capsule(style: .continuous))
+            .background(primary ? Color.orange.opacity(0.85) : .white.opacity(0.14), in: Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
         .help("Open this thread in T3 Code to approve or answer")

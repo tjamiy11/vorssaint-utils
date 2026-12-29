@@ -12,6 +12,37 @@ enum NotchAttentionTests {
         list(suite)
         opening(suite)
         finishedLogs(suite)
+        responder(suite)
+    }
+
+    private static func responder(_ suite: TestSuite) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("t3-responder-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        suite.expect(T3RequestResponder.serverBase(userData: folder) == nil, "no server file reads as T3 not running")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? #"{"origin":"http://100.1.2.3:3773","port":3773}"#
+            .write(to: folder.appendingPathComponent("server-runtime.json"), atomically: true, encoding: .utf8)
+        let base = T3RequestResponder.serverBase(userData: folder)
+        suite.expect(base?.absoluteString == "http://100.1.2.3:3773", "the server address comes from its runtime file")
+        suite.expect(base.flatMap { T3RequestResponder.socketURL(base: $0, ticket: "t+1") }?.absoluteString
+                     == "ws://100.1.2.3:3773/ws?wsTicket=t%2B1&orchestrationProtocol=2",
+                     "the socket carries the ticket and protocol 2")
+        let message = T3RequestResponder.commandMessage(thread: "thread:a", request: "r1", decision: .accept, commandID: "c1")
+        let object = (try? JSONSerialization.jsonObject(with: Data(message.utf8))) as? [String: Any]
+        let payload = object?["payload"] as? [String: Any]
+        suite.expect(object?["tag"] as? String == "orchestration.dispatchCommand"
+                     && payload?["type"] as? String == "runtime-request.respond"
+                     && payload?["threadId"] as? String == "thread:a" && payload?["requestId"] as? String == "r1"
+                     && payload?["decision"] as? String == "accept" && payload?["commandId"] as? String == "c1",
+                     "the decision goes as T3's runtime-request.respond command")
+        let success = #"{"_tag":"Exit","requestId":"1","exit":{"_tag":"Success","value":{"sequence":4}}}"#
+        let refused = #"{"_tag":"Exit","requestId":"1","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"message":"Failed","detail":"Runtime request r1 was not found."}}]}}"#
+        suite.expect(T3RequestResponder.isReply(success) && !T3RequestResponder.isReply(#"{"_tag":"Chunk","requestId":"1"}"#)
+                     && !T3RequestResponder.isReply(#"{"_tag":"Exit","requestId":"2"}"#),
+                     "only the exit of our own request ends the wait")
+        suite.expect(T3RequestResponder.failure(inReply: success) == nil, "an accepted decision reads as done")
+        suite.expect(T3RequestResponder.failure(inReply: refused) == "Runtime request r1 was not found.",
+                     "a refusal carries T3's reason")
     }
 
     private static func database(_ suite: TestSuite) {
