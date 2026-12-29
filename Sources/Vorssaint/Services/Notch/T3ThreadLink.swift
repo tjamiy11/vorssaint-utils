@@ -13,6 +13,35 @@ struct T3PendingRequest: Equatable {
     let url: URL?
     /// What it asks: the command, the file it would change, or the question.
     var detail = ""
+    /// A question's parts, with the choices it offers.
+    var questions: [T3Question] = []
+}
+
+/// One question T3 Code asks, with its choices.
+struct T3Question: Equatable {
+    struct Option: Equatable {
+        let label: String
+        var description = ""
+    }
+
+    let id: String
+    let text: String
+    var header = ""
+    var options: [Option] = []
+    var multiSelect = false
+
+    /// T3's `questions` array; empty when unreadable.
+    static func list(json: String) -> [T3Question] {
+        guard let items = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [[String: Any]] else { return [] }
+        return items.compactMap { item in
+            guard let text = item["question"] as? String else { return nil }
+            let options = (item["options"] as? [[String: Any]] ?? []).compactMap { option in
+                (option["label"] as? String).map { Option(label: $0, description: option["description"] as? String ?? "") }
+            }
+            return T3Question(id: item["id"] as? String ?? text, text: text, header: item["header"] as? String ?? "",
+                              options: options, multiSelect: item["multiSelect"] as? Bool ?? false)
+        }
+    }
 }
 
 /// Finds the T3 Code thread that drives an agent session, so a click on the
@@ -57,22 +86,24 @@ enum T3ThreadLink {
     static func pendingRequests(userData: URL = userData) -> [T3PendingRequest]? {
         rows("""
             SELECT r.runtime_request_id, r.thread_id, r.kind, t.title,
-              COALESCE((SELECT COALESCE(json_extract(i.payload_json, '$.prompt'),
-                                        (SELECT group_concat(json_extract(q.value, '$.question'), char(10))
-                                         FROM json_each(i.payload_json, '$.questions') q))
-                        FROM orchestration_v2_projection_turn_items i
-                        WHERE i.node_id = r.node_id AND i.thread_id = r.thread_id AND json_valid(i.payload_json)
-                          AND json_extract(i.payload_json, '$.requestId') = r.runtime_request_id
-                          AND i.type = CASE r.kind WHEN 'user_input' THEN 'user_input_request'
-                                                   ELSE 'approval_request' END
-                        LIMIT 1), '')
-            FROM orchestration_v2_projection_runtime_requests r
+              COALESCE(json_extract(item, '$.prompt'),
+                       (SELECT group_concat(json_extract(q.value, '$.question'), char(10))
+                        FROM json_each(item, '$.questions') q), ''),
+              COALESCE(json_extract(item, '$.questions'), '[]')
+            FROM (SELECT r.*, (SELECT i.payload_json FROM orchestration_v2_projection_turn_items i
+                               WHERE i.node_id = r.node_id AND i.thread_id = r.thread_id AND json_valid(i.payload_json)
+                                 AND json_extract(i.payload_json, '$.requestId') = r.runtime_request_id
+                                 AND i.type = CASE r.kind WHEN 'user_input' THEN 'user_input_request'
+                                                          ELSE 'approval_request' END
+                               LIMIT 1) AS item
+                  FROM orchestration_v2_projection_runtime_requests r) r
             JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
             WHERE r.status = 'pending' AND t.deleted_at IS NULL AND t.archived_at IS NULL
             ORDER BY r.created_at
-            """, columns: 5, userData: userData)?.map {
+            """, columns: 6, userData: userData)?.map {
             T3PendingRequest(id: $0[0], thread: $0[1], kind: $0[2], title: $0[3],
-                             url: url(thread: $0[1], userData: userData), detail: $0[4])
+                             url: url(thread: $0[1], userData: userData), detail: $0[4],
+                             questions: $0[2] == "user_input" ? T3Question.list(json: $0[5]) : [])
         }
     }
 

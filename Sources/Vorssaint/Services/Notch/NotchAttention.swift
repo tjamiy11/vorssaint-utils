@@ -18,10 +18,17 @@ struct NotchAttentionItem: Identifiable, Equatable {
     var detail = ""
     /// T3's id for the request shown; nil for a finished turn.
     var request: String?
+    /// A question's parts and choices.
+    var questions: [T3Question] = []
 
     var waits: Bool { kind != .finished }
     /// One per request, where `id` is one per thread.
     var rowID: String { request ?? id }
+    /// A question whose every part offers choices is answered in place.
+    var answersHere: Bool {
+        kind == .question && request != nil && !questions.isEmpty && questions.allSatisfy { !$0.options.isEmpty }
+    }
+
     /// Approve and Decline show only beside the command they answer.
     var decides: Bool {
         kind == .approval && request != nil && !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -61,7 +68,7 @@ struct NotchAttentionList: Equatable {
         for request in requests {
             let row = NotchAttentionItem(id: request.thread, kind: request.kind == "user_input" ? .question : .approval,
                                          title: request.title, url: request.url, detail: request.detail,
-                                         request: request.id)
+                                         request: request.id, questions: request.questions)
             rows.append(row)
             if !seen.contains(request.id) { new.append(row) }
         }
@@ -171,6 +178,7 @@ enum NotchRequestLayout {
     static let detailInset: CGFloat = 6
     static let detailSideInset: CGFloat = 8
     static let buttons: CGFloat = 22
+    static let option: CGFloat = 20
     /// A generous average width of an 11-point character, so text wraps no later than counted.
     static let characterWidth: CGFloat = 6.7
 
@@ -186,6 +194,14 @@ enum NotchRequestLayout {
 
     static func height(of item: NotchAttentionItem, width: CGFloat) -> CGFloat {
         var height = titleRow
+        if item.answersHere {
+            for question in item.questions {
+                let text = question.header.isEmpty ? question.text : question.header + ": " + question.text
+                height += rowGap + CGFloat(detailLines(text, width: width)) * detailLine
+                    + CGFloat(question.options.count) * option
+            }
+            return height + rowGap + buttons
+        }
         let lines = detailLines(item.detail, width: width)
         if lines > 0 { height += rowGap + CGFloat(lines) * detailLine + 2 * detailInset }
         if item.decides { height += rowGap + buttons }

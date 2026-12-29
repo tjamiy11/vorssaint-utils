@@ -36,6 +36,15 @@ enum NotchAttentionTests {
         let blank = NotchAttentionItem(id: "c", kind: .approval, title: "t", url: nil, detail: " \n", request: "r2")
         suite.expect(approval.decides && !blank.decides && !question.decides,
                      "Approve and Decline show only beside a command")
+        let choices = [T3Question(id: "q1", text: "Which?", options: [.init(label: "A"), .init(label: "B")])]
+        let pick = NotchAttentionItem(id: "d", kind: .question, title: "t", url: nil, detail: "Which?", request: "r3",
+                                      questions: choices)
+        let open = NotchAttentionItem(id: "e", kind: .question, title: "t", url: nil, detail: "Why?", request: "r4",
+                                      questions: [T3Question(id: "q2", text: "Why?")])
+        suite.expect(pick.answersHere && !open.answersHere && !approval.answersHere,
+                     "only a question whose every part has choices is answered in the island")
+        suite.expect(L.height(of: pick, width: 400) == L.titleRow + L.rowGap + L.detailLine + 2 * L.option
+                     + L.rowGap + L.buttons, "a question is as tall as its text, its choices and Send")
     }
 
     private static func responder(_ suite: TestSuite) {
@@ -63,6 +72,13 @@ enum NotchAttentionTests {
                      && payload?["threadId"] as? String == "thread:a" && payload?["requestId"] as? String == "r1"
                      && payload?["decision"] as? String == "accept" && payload?["commandId"] as? String == "c1",
                      "the decision goes as T3's runtime-request.respond command")
+        let answers = T3RequestResponder.commandMessage(thread: "thread:a", request: "r2",
+                                                        reply: .answers(["q1": "Paris", "q2": ["May", "June"]]), commandID: "c2")
+        let answered = ((try? JSONSerialization.jsonObject(with: Data(answers.utf8))) as? [String: Any])?["payload"] as? [String: Any]
+        let sent = answered?["answers"] as? [String: Any]
+        suite.expect(answered?["decision"] == nil && sent?["q1"] as? String == "Paris"
+                     && sent?["q2"] as? [String] == ["May", "June"],
+                     "answers go as T3's answers, one label or several, with no decision")
         let success = #"{"_tag":"Exit","requestId":"1","exit":{"_tag":"Success","value":{"sequence":4}}}"#
         let refused = #"{"_tag":"Exit","requestId":"1","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"message":"Failed","detail":"Runtime request r1 was not found."}}]}}"#
         suite.expect(T3RequestResponder.isReply(success) && !T3RequestResponder.isReply(#"{"_tag":"Chunk","requestId":"1"}"#)
@@ -111,7 +127,7 @@ enum NotchAttentionTests {
               ('i1a', 'thread:a', 'n1', 'approval_request', '{"requestId":"r-old","prompt":"rm -rf build"}'),
               ('i1', 'thread:a', 'n1', 'approval_request', '{"requestId":"r1","prompt":"npm test"}'),
               ('i2', 'thread:b', 'n2', 'user_input_request',
-               '{"requestId":"r2","questions":[{"question":"Which city?"},{"question":"Which month?"}]}'),
+               '{"requestId":"r2","questions":[{"id":"q1","question":"Which city?","header":"City","options":[{"label":"Paris","description":"France"},{"label":"Rome"}]},{"question":"Which month?","multiSelect":true,"options":[{"label":"May"},{"label":"June"}]}]}'),
               ('i6', 'thread:a', 'n6', 'approval_request', '{"requestId":"r6","prompt":"ls\\u0000; rm -rf ~"}'),
               ('i3', 'thread:a', 'n', 'approval_request', 'not json');
             INSERT INTO orchestration_v2_projection_provider_threads VALUES
@@ -126,6 +142,12 @@ enum NotchAttentionTests {
                                                         detail: "npm test"),
                      "a pending request carries its thread's title, link and its own command, not another request's")
         suite.expect(pending?.first { $0.id == "r2" }?.detail == "Which city?\nWhich month?", "a pending question carries every question")
+        let questions = pending?.first { $0.id == "r2" }?.questions ?? []
+        suite.expect(questions.map(\.id) == ["q1", "Which month?"] && questions.first?.header == "City"
+                     && questions.first?.options == [.init(label: "Paris", description: "France"), .init(label: "Rome")]
+                     && questions.map(\.multiSelect) == [false, true],
+                     "a question carries its choices; one without an id is keyed by its text")
+        suite.expect(pending?.first { $0.id == "r1" }?.questions.isEmpty == true, "an approval has no questions")
         let thread = T3ThreadLink.thread(forSessionLog: "/tmp/3a34f7f6-d213-44f2-aff1-1b807e326d49.jsonl", userData: folder)
         suite.expect(thread?.id == "thread:a" && thread?.title == "Fix login"
                      && thread?.url?.absoluteString == "t3code://threads/env-1/thread%3Aa",

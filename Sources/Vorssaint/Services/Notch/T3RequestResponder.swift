@@ -14,6 +14,13 @@ import Security
 enum T3RequestResponder {
     enum Decision: String { case accept, decline }
 
+    /// What goes back: a decision on an approval, or the answers to a question,
+    /// keyed by question id (one label, or the labels of a multiple choice).
+    enum Reply {
+        case decision(Decision)
+        case answers([String: Any])
+    }
+
     static let keychainService = "com.vorssaint.t3-token"
     static let keychainAccount = "notch"
     static let timeout: TimeInterval = 10
@@ -21,14 +28,19 @@ enum T3RequestResponder {
     /// Sends the decision; nil on success, otherwise what went wrong, in a few words.
     static func respond(thread: String, request: String, decision: Decision,
                         userData: URL = T3ThreadLink.userData) async -> String? {
+        await respond(thread: thread, request: request, reply: .decision(decision), userData: userData)
+    }
+
+    static func respond(thread: String, request: String, reply: Reply,
+                        userData: URL = T3ThreadLink.userData) async -> String? {
         // The Keychain can be slow, or ask; never on the main thread.
         guard let token = await Task.detached(operation: { Self.token() }).value else { return "No T3 login in the Keychain" }
         guard let base = serverBase(userData: userData) else { return "T3 is not running" }
         do {
             let ticket = try await webSocketTicket(base: base, token: token)
             guard let url = socketURL(base: base, ticket: ticket) else { return "T3 address unreadable" }
-            let reply = try await send(commandMessage(thread: thread, request: request, decision: decision), to: url)
-            return failure(inReply: reply)
+            let answer = try await send(commandMessage(thread: thread, request: request, reply: reply), to: url)
+            return failure(inReply: answer)
         } catch {
             return error.localizedDescription
         }
@@ -82,10 +94,20 @@ enum T3RequestResponder {
 
     static func commandMessage(thread: String, request: String, decision: Decision,
                                commandID: String = UUID().uuidString.lowercased()) -> String {
+        commandMessage(thread: thread, request: request, reply: .decision(decision), commandID: commandID)
+    }
+
+    static func commandMessage(thread: String, request: String, reply: Reply,
+                               commandID: String = UUID().uuidString.lowercased()) -> String {
+        var payload: [String: Any] = ["type": "runtime-request.respond", "commandId": commandID,
+                                      "threadId": thread, "requestId": request]
+        switch reply {
+        case .decision(let decision): payload["decision"] = decision.rawValue
+        case .answers(let answers): payload["answers"] = answers
+        }
         let message: [String: Any] = [
             "_tag": "Request", "id": "1", "tag": "orchestration.dispatchCommand", "headers": [],
-            "payload": ["type": "runtime-request.respond", "commandId": commandID, "threadId": thread,
-                        "requestId": request, "decision": decision.rawValue],
+            "payload": payload,
         ]
         let data = (try? JSONSerialization.data(withJSONObject: message, options: [.sortedKeys])) ?? Data()
         return String(decoding: data, as: UTF8.self)

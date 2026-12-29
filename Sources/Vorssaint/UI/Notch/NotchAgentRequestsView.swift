@@ -13,6 +13,8 @@ struct NotchAgentRequestsView: View {
     /// Requests whose answer is on its way to T3, and the last failure per request.
     @State private var sending: Set<String> = []
     @State private var failures: [String: String] = [:]
+    /// The choices picked so far, per request and question.
+    @State private var picks: [String: [String: Set<String>]] = [:]
 
     var body: some View {
         NotchAgentCardChrome {
@@ -54,10 +56,13 @@ struct NotchAgentRequestsView: View {
                     .foregroundStyle(.orange)
                     .fixedSize()
                 Spacer(minLength: 4)
-                if let url = item.url { openButton(url, primary: !item.decides).fixedSize() }
+                if let url = item.url { openButton(url, primary: !item.decides && !item.answersHere).fixedSize() }
             }
             .frame(height: NotchRequestLayout.titleRow)
-            if lines > 0 {
+            if item.answersHere, let request = item.request {
+                ForEach(item.questions, id: \.id) { question($0, request: request) }
+                sendRow(thread: item.id, request: request, questions: item.questions)
+            } else if lines > 0 {
                 Text(item.detail)
                     .font(.system(size: 11, design: item.kind == .question ? .default : .monospaced))
                     .foregroundStyle(.white.opacity(0.88))
@@ -77,6 +82,72 @@ struct NotchAgentRequestsView: View {
         .accessibilityElement(children: .contain)
     }
 
+    private func question(_ question: T3Question, request: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(question.header.isEmpty ? question.text : question.header + ": " + question.text)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.white.opacity(0.88))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(question.options, id: \.label) { option in
+                let picked = picks[request]?[question.id]?.contains(option.label) == true
+                Button {
+                    var chosen = picks[request]?[question.id] ?? []
+                    if question.multiSelect {
+                        if picked { chosen.remove(option.label) } else { chosen.insert(option.label) }
+                    } else {
+                        chosen = [option.label]
+                    }
+                    picks[request, default: [:]][question.id] = chosen
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: question.multiSelect ? (picked ? "checkmark.square.fill" : "square")
+                                                               : (picked ? "largecircle.fill.circle" : "circle"))
+                            .foregroundStyle(picked ? Color.green : .white.opacity(0.5))
+                        Text(option.label)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(picked ? 1 : 0.8))
+                    .frame(maxWidth: .infinity, minHeight: NotchRequestLayout.option, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(option.description.isEmpty ? option.label : option.description)
+            }
+        }
+    }
+
+    /// Send, once every question has a choice; the row leaves once T3 has the answers.
+    private func sendRow(thread: String, request: String, questions: [T3Question]) -> some View {
+        let chosen = picks[request] ?? [:]
+        let complete = questions.allSatisfy { !(chosen[$0.id] ?? []).isEmpty }
+        let busy = sending.contains(request)
+        return HStack(spacing: 6) {
+            if let failure = failures[request] {
+                Text(failure)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.red.opacity(0.9))
+                    .lineLimit(2)
+                    .help(failure)
+            } else if busy {
+                ProgressView().controlSize(.mini)
+            }
+            Spacer(minLength: 4)
+            decisionButton("Send", fill: .green.opacity(0.8), busy: busy || !complete) {
+                // Labels keep the order T3 offered them in.
+                var answers: [String: Any] = [:]
+                for question in questions {
+                    let labels = question.options.map(\.label).filter { chosen[question.id]?.contains($0) == true }
+                    answers[question.id] = question.multiSelect ? labels : labels.first ?? ""
+                }
+                send(thread: thread, request: request, .answers(answers))
+            }
+        }
+        .frame(height: NotchRequestLayout.buttons)
+    }
+
     /// Approve and Decline, sent straight to T3; the row leaves once T3 has it.
     private func decisionRow(thread: String, request: String) -> some View {
         let busy = sending.contains(request)
@@ -92,10 +163,10 @@ struct NotchAgentRequestsView: View {
             }
             Spacer(minLength: 4)
             decisionButton("Decline", fill: .white.opacity(0.14), busy: busy) {
-                decide(thread: thread, request: request, .decline)
+                send(thread: thread, request: request, .decision(.decline))
             }
             decisionButton("Approve", fill: .green.opacity(0.8), busy: busy) {
-                decide(thread: thread, request: request, .accept)
+                send(thread: thread, request: request, .decision(.accept))
             }
         }
         .frame(height: NotchRequestLayout.buttons)
@@ -116,13 +187,13 @@ struct NotchAgentRequestsView: View {
         .fixedSize()
     }
 
-    private func decide(thread: String, request: String, _ decision: T3RequestResponder.Decision) {
+    private func send(thread: String, request: String, _ reply: T3RequestResponder.Reply) {
         // One answer per request: the buttons stay off until T3's next poll
         // takes the row away, and come back only if sending failed.
         guard sending.insert(request).inserted else { return }
         failures[request] = nil
         Task { @MainActor in
-            let failure = await T3RequestResponder.respond(thread: thread, request: request, decision: decision)
+            let failure = await T3RequestResponder.respond(thread: thread, request: request, reply: reply)
             guard let failure else { return }
             sending.remove(request)
             failures[request] = failure
