@@ -14,6 +14,8 @@ struct NotchCalendarStrip: View {
     /// Where the island draws it: its own strip as of the last update, or
     /// another display's when the island shows on every display.
     var displayGeometry: NotchGeometry? = nil
+    /// A copy on another display shows its own activity, which may differ from the island's.
+    var isCopy = false
     @ObservedObject private var calendar = NotchCalendarService.shared
     @ObservedObject private var l10n = L10n.shared
     @AppStorage(DefaultsKey.notchCalendarJoinButton) private var joinButton = false
@@ -25,7 +27,7 @@ struct NotchCalendarStrip: View {
     var body: some View {
         // An event ending moves the countdown on, or clears it, before the
         // strip has left.
-        NotchStripHold(calendar.countdown, shows: service.compactActivity == .calendar) { content($0) }
+        NotchStripHold(calendar.countdown, shows: isCopy || service.compactActivity == .calendar) { content($0) }
     }
 
     @ViewBuilder private func content(_ countdown: NotchCalendarCountdown?) -> some View {

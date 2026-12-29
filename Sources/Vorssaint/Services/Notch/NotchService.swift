@@ -364,7 +364,7 @@ final class NotchService: ObservableObject {
     private var relocationTicket = 0
     /// The display the island is on. The pointer choice keeps it there until
     /// the island rests, so a preference sync never moves an open island.
-    private var displayID: CGDirectDisplayID?
+    private var displayID: CGDirectDisplayID? { didSet { NotchAgentScope.islandDisplay = displayID } }
     private var followsPointer = false
     /// Every other display shows a copy of the closed island.
     private var showsOnAllDisplays = false
@@ -628,9 +628,19 @@ final class NotchService: ObservableObject {
     }
 
     var compactActivities: [NotchCompactActivity] {
-        NotchSupport.compactActivities(timer: hasTimerActivity, watch: hasWatchActivity, downloads: hasDownloadActivity,
-                                      agents: hasAgentActivity, calendar: hasCalendarActivity,
-                                      music: hasMusicActivity, keepAwake: hasKeepAwakeActivity)
+        NotchAgentScope.island.filter(NotchSupport.compactActivities(
+            timer: hasTimerActivity, watch: hasWatchActivity, downloads: hasDownloadActivity,
+            agents: hasAgentActivity, calendar: hasCalendarActivity,
+            music: hasMusicActivity, keepAwake: hasKeepAwakeActivity))
+    }
+
+    /// What the closed copy on display `id` shows when its agent scope differs from the island's.
+    private func scopedMirrorActivity(on id: CGDirectDisplayID) -> NotchCompactActivity? {
+        let available = NotchAgentScope.of(id).filter(NotchSupport.compactActivities(
+            timer: hasTimerActivity, watch: hasWatchActivity, downloads: hasDownloadActivity,
+            agents: hasAgentActivity, calendar: hasCalendarActivity,
+            music: hasMusicActivity, keepAwake: hasKeepAwakeActivity))
+        return activitySelection.current(available: awaitsTrackNotice ? available.filter { $0 != .music } : available)
     }
 
     var showsCompactActivityPicker: Bool {
@@ -692,10 +702,11 @@ final class NotchService: ObservableObject {
 
     /// The pairs `primary` supports now.
     func compactCompanions(of primary: NotchCompactActivity) -> [NotchCompactActivity] {
-        NotchSupport.compactCompanions(of: primary, timer: hasTimerActivity,
-                                       running: NotchTimerService.shared.session.isRunning,
-                                       downloads: hasDownloadActivity, agents: hasAgentActivity,
-                                       calendar: hasCalendarActivity, music: hasMusicActivity)
+        NotchAgentScope.island.filter(
+            NotchSupport.compactCompanions(of: primary, timer: hasTimerActivity,
+                                           running: NotchTimerService.shared.session.isRunning,
+                                           downloads: hasDownloadActivity, agents: hasAgentActivity,
+                                           calendar: hasCalendarActivity, music: hasMusicActivity))
     }
 
     /// Every pair the picker offers, in the activities' own order.
@@ -1307,7 +1318,7 @@ final class NotchService: ObservableObject {
         let signature = NotchEvent.allCases.map { String(NotchSupport.routes($0)) }.joined()
             + NotchSupport.idleContent().rawValue + String(NotchSupport.watchesMusicActivity())
             + String(NotchKeepAwakeSupport.showsActivity())
-            + modules.map(\.rawValue).joined()
+            + NotchSupport.modules().map(\.rawValue).joined()
             + String(AppFeature.fanControl.isAvailable)
             + String(NotchSupport.routesShelf()) + String(NotchSupport.revealsShelfDrag())
             + String(NotchSupport.routesCaptureControls())
@@ -1367,7 +1378,7 @@ final class NotchService: ObservableObject {
     }
 
     private func refreshModules() {
-        let updated = NotchSupport.modules()
+        let updated = NotchAgentScope.island.filter(NotchSupport.modules())
         if modules != updated { modules = updated }
         let selection = modules.contains(selected) ? selected : modules.first ?? .controls
         if selected != selection { selected = selection }
@@ -1511,7 +1522,8 @@ final class NotchService: ObservableObject {
             if UserDefaults.standard.bool(forKey: DefaultsKey.notchReturnHome) {
                 let saved = UserDefaults.standard.string(forKey: DefaultsKey.notchHomeModule) ?? ""
                 switch NotchReopeningDestination(rawValue: saved) {
-                case .appPanel: return (modules.contains(.controls) ? .controls : modules.first ?? .controls, true, false)
+                case .appPanel: return (modules.contains(.controls) ? .controls : modules.first ?? .controls,
+                                        NotchAgentScope.island != .agentsOnly, false)
                 case .explore: return (selected, false, true)
                 case nil:
                     let home = NotchModule(rawValue: saved) ?? .controls
@@ -1707,7 +1719,7 @@ final class NotchService: ObservableObject {
 
     @discardableResult
     func showClipboard(toggle: Bool = false) -> Bool {
-        guard acceptsUserInteraction, NotchSupport.routesClipboardWindow() else { return false }
+        guard acceptsUserInteraction, NotchSupport.routesClipboardWindow(), NotchAgentScope.island != .agentsOnly else { return false }
         if toggle, expanded, selected == .clipboard, !showingAppPanel, !showingSections, !showingCommandBar { collapse() }
         else { open(.clipboard) }
         return true
@@ -2122,7 +2134,7 @@ final class NotchService: ObservableObject {
 
     @discardableResult
     func showScratchpad(toggle: Bool = false) -> Bool {
-        guard NotchSupport.routesScratchpad(), acceptsUserInteraction else { return false }
+        guard NotchSupport.routesScratchpad(), acceptsUserInteraction, NotchAgentScope.island != .agentsOnly else { return false }
         // Without a regular window to take the keyboard back, resignPanelKey()
         // leaves AppKit keeping the island as its key window while the panel's
         // own flag is clear. AppKit's record still means the island has the keyboard.
@@ -2133,6 +2145,7 @@ final class NotchService: ObservableObject {
     }
 
     func openAppPanel(toggle: Bool = false) {
+        guard NotchAgentScope.island != .agentsOnly else { return }
         if toggle, expanded, showingAppPanel, !showingSections, !showingCommandBar { collapse(); return }
         MenuPanelFocus.shared.showNormalPanel()
         open(.controls, appPanel: true)
@@ -2142,20 +2155,21 @@ final class NotchService: ObservableObject {
     }
 
     func openQuickPanel(toggle: Bool = false) -> Bool {
-        guard NotchSupport.routesQuickPanel(), acceptsUserInteraction else { return false }
+        guard NotchSupport.routesQuickPanel(), acceptsUserInteraction, NotchAgentScope.island != .agentsOnly else { return false }
         if toggle, expanded, selected == .tools, !showingSections, !showingCommandBar { collapse() }
         else { open(.tools) }
         return true
     }
 
     func openShelf(toggle: Bool = false) -> Bool {
-        guard NotchSupport.routesShelf(), acceptsUserInteraction else { return false }
+        guard NotchSupport.routesShelf(), acceptsUserInteraction, NotchAgentScope.island != .agentsOnly else { return false }
         if toggle, expanded, selected == .files, !showingSections, !showingCommandBar { collapse() }
         else { open(.files) }
         return true
     }
 
     func showMetric(_ metric: MetricDetailKind, fromMenuBar reading: MenuBarMetric? = nil) {
+        guard NotchAgentScope.island != .agentsOnly else { return }
         guard metricIsAvailable(metric) else { return }
         if let reading, expanded, selectedMetric == metric, menuBarReading == reading,
            !showingSections, !showingCommandBar { collapse(); return }
@@ -2877,7 +2891,8 @@ final class NotchService: ObservableObject {
         defer { if releasedMusicStrip { syncMenuSpaceMonitoring() } }
         syncMascotKeepAwake()
         syncMascotAgents()
-        activitySelection.reconcile(available: compactActivities)
+        // A display scoped to part of the activities must not forget the choice made for the rest.
+        if NotchAgentScope.island == .all { activitySelection.reconcile(available: compactActivities) }
         if fullscreenCompact {
             finishMusicDeparture()
             presentedMusic = nil
@@ -3477,19 +3492,19 @@ final class NotchService: ObservableObject {
             mirrors[id] = nil
             mirrorsHiddenByApp.remove(id)
         }
-        let activity = compactActivity
-        // An island hidden until the pointer reaches it hides its copies as
-        // well, unless it shows the activity they would draw.
-        let hidesAtRest = NotchSupport.hidesUntilHover() && (activity == nil || !NotchSupport.hiddenShowsActivity())
         let outline = UserDefaults.standard.bool(forKey: DefaultsKey.notchOutlineEnabled)
         for screen in screens {
             let id = screen.notchDisplayID
+            let activity = NotchAgentScope.activity(on: id, island: compactActivity)
+            // An island hidden until the pointer reaches it hides its copies as
+            // well, unless it shows the activity they would draw.
+            let hidesAtRest = NotchSupport.hidesUntilHover() && (activity == nil || !NotchSupport.hiddenShowsActivity())
             var base: NotchGeometry?
             if id != displayID || id == mirrorHeldForArrival, !hidesAtRest, !fullscreenDisplays.contains(id) {
                 var geometry = baseGeometry(for: screen)
                 geometry.compactSideRoom = mirrorSideRoom(on: screen, geometry: geometry)
                 if activity == nil {
-                    let resting = mirrorSurface(on: geometry, activity: nil).size
+                    let resting = mirrorSurface(on: geometry, activity: nil, display: id).size
                     if hostedStatusItemOverlaps(geometry.frame(for: resting), geometry: geometry, displayID: id) {
                         geometry.compactSideRoom = nil
                     }
@@ -3516,7 +3531,7 @@ final class NotchService: ObservableObject {
                 }
                 continue
             }
-            let (strip, size) = mirrorSurface(on: base, activity: activity)
+            let (strip, size) = mirrorSurface(on: base, activity: activity, display: id)
             let mirror = mirrors[id] ?? makeMirror(geometry: base, size: size)
             mirrors[id] = mirror
             mirror.host.panel.setPresentationLevel(activity == nil ? NotchPanel.restingLevel : NotchPanel.normalLevel)
@@ -3566,11 +3581,14 @@ final class NotchService: ObservableObject {
 
     /// A copy's closed surface: the strip of what the island shows, drawn
     /// for that display, or the island at rest there.
-    private func mirrorSurface(on base: NotchGeometry, activity: NotchCompactActivity?) -> (strip: NotchGeometry, size: CGSize) {
+    private func mirrorSurface(on base: NotchGeometry, activity: NotchCompactActivity?,
+                               display id: CGDirectDisplayID) -> (strip: NotchGeometry, size: CGSize) {
         guard let activity else {
             return (base, base.restingSize(showsContent: !base.floats && (idleContent != .none || mascotShows(on: base))))
         }
-        let companion = compactCompanion
+        // The island's pair belongs to its own display; a copy under another scope draws its activity alone.
+        let companion = NotchAgentScope.of(id) == NotchAgentScope.island && activity == compactActivity
+            ? compactCompanion : nil
         if base.floats { return (base, capsuleStripSize(for: activity, companion: companion, geometry: base)) }
         let strip = compactGeometry(for: activity, companion: companion, base: base)
         return (strip, strip.compactActivitySize)
@@ -4264,6 +4282,11 @@ final class NotchService: ObservableObject {
         guard let index = screenIndex(in: screens) else { withdrawFromMissingScreen(); return }
         let screen = screens[index]
         displayID = screen.notchDisplayID
+        // The pages and the other displays' copies follow the display's agent scope.
+        if NotchAgentScope.otherActivity == nil {
+            NotchAgentScope.otherActivity = { [weak self] in self?.scopedMirrorActivity(on: $0) }
+        }
+        refreshModules()
         var next = baseGeometry(for: screen)
         let sameMenuBar = next.hasSameMenuBar(as: geometry)
         if sameMenuBar { next.compactSideRoom = geometry.compactSideRoom }
@@ -4801,8 +4824,10 @@ final class NotchService: ObservableObject {
     }
 
     private func bindEvents() {
+        // Services follow the enabled pages, not the ones this display's agent scope shows.
+        let enabled = NotchSupport.modules()
         subscriptions.removeAll()
-        if modules.contains(.timer) {
+        if enabled.contains(.timer) {
             NotchTimerService.shared.$session.removeDuplicates().receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in
                     self?.syncMenuSpaceMonitoring()
@@ -4810,7 +4835,7 @@ final class NotchService: ObservableObject {
                     self?.refreshPresentation()
                 }.store(in: &subscriptions)
         }
-        if modules.contains(.watch) {
+        if enabled.contains(.watch) {
             // The strip resizes with its reading, and when the area turns
             // out to hold only a picture.
             let watch = NotchWatchService.shared
@@ -4823,7 +4848,7 @@ final class NotchService: ObservableObject {
                     self?.refreshPresentation()
                 }.store(in: &subscriptions)
         }
-        if modules.contains(.music) {
+        if enabled.contains(.music) {
             let music = NotchMusicService.shared
             music.$playback.combineLatest(music.$artwork, music.$artworkTint)
                 .sink { [weak self] playback, artwork, tint in
@@ -4881,7 +4906,7 @@ final class NotchService: ObservableObject {
                 .sink { [weak self] in self?.scheduleTrackNotice() }
                 .store(in: &subscriptions)
         }
-        if modules.contains(.tools) {
+        if enabled.contains(.tools) {
             // The tools page is a rail sized by its tiles; editing or a
             // hosted utility turns it into a page.
             let launcher = QuickLauncherService.shared
@@ -4893,7 +4918,7 @@ final class NotchService: ObservableObject {
                     self.refreshPresentation()
                 }.store(in: &subscriptions)
         }
-        if modules.contains(.system), AppFeature.fanControl.isAvailable {
+        if enabled.contains(.system), AppFeature.fanControl.isAvailable {
             // The fan card only exists once the page's first sample lands; the
             // strip that was sized without it reserves its row again.
             SystemMonitor.shared.$snapshot.map { $0.fanSpeeds.isEmpty }.removeDuplicates().dropFirst()
@@ -4918,7 +4943,7 @@ final class NotchService: ObservableObject {
             }
             NotchDownloadService.shared.onFailure = { [weak self] in self?.reactMascot(.confused) }
         }
-        if modules.contains(.agents) {
+        if enabled.contains(.agents) {
             // Only what changes the island's size or strip: a turn starting or
             // ending, the first read landing, which agents have cards, and
             // which are working, since each one's mark widens the strip.
@@ -4943,7 +4968,7 @@ final class NotchService: ObservableObject {
                     self.refreshPresentation()
                 }.store(in: &subscriptions)
         }
-        if modules.contains(.calendar) {
+        if enabled.contains(.calendar) {
             NotchCalendarService.shared.$countdown.removeDuplicates()
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in
@@ -5261,7 +5286,7 @@ final class NotchService: ObservableObject {
             appPanel: showingAppPanel, captureControls: captureControls != nil) {
             CameraPreviewService.shared.hideEmbedded()
         }
-        let musicWanted = modules.contains(.music) && ((expanded && (selected == .music || (selected == .controls && NotchSupport.controls().contains(.music)))
+        let musicWanted = NotchSupport.modules().contains(.music) && ((expanded && (selected == .music || (selected == .controls && NotchSupport.controls().contains(.music)))
             && !showingAppPanel && !showingSections && !showingCommandBar)
             || ((!hiddenUntilHover || NotchSupport.hiddenShowsActivity())
                 && (NotchSupport.watchesMusicActivity() || NotchSupport.routes(.track))))

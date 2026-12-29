@@ -38,6 +38,7 @@ enum NotchAgentTests {
         claudeApp(suite)
         AgentCodexResetTests.run(suite)
         T3ThreadLinkTests.run(suite)
+        NotchAgentScopeTests.run(suite)
         AgentClaudeServerTests.run(suite)
         ClaudeAccountProfileTests.run(suite)
         CodexAccountLimitsTests.run(suite)

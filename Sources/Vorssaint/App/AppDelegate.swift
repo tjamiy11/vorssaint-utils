@@ -576,7 +576,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     private func toggleMainPopover() {
-        if NotchSupport.routesAppPanel(), NotchService.shared.acceptsSystemFeedback {
+        if NotchSupport.routesAppPanel(), NotchService.shared.acceptsSystemFeedback, NotchAgentScope.island != .agentsOnly {
             NotchService.shared.openAppPanel(toggle: true); return
         }
         let wasMetric = MenuPanelFocus.shared.activeMetric != nil
@@ -641,7 +641,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                                  anchorRect: NSRect) {
         let detailKind = metric.detailKind
         if NotchSupport.routesAppPanel(), NotchService.shared.acceptsSystemFeedback,
-           NotchSupport.modules().contains(.system) {
+           NotchSupport.modules().contains(.system), NotchAgentScope.island != .agentsOnly {
             NotchService.shared.showMetric(detailKind, fromMenuBar: metric); return
         }
         if popoverIsOpen {
