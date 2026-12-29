@@ -88,6 +88,20 @@ enum NotchAttentionTests {
         suite.expect(T3Server.configured(defaults)
                      == [T3Server(origin: URL(string: "http://100.1.2.4:3773")!, environment: "env-pc", account: "pc")],
                      "a remote server needs an http address, its environment and a Keychain account")
+        let pc = T3Server(origin: URL(string: "http://100.1.2.4:3773")!, environment: "env-pc", account: "pc")
+        let mini = T3Server(origin: URL(string: "http://100.1.2.6:3773")!, environment: "env-mini", account: "mini")
+        let store = T3RemoteStore()
+        let start = Date(timeIntervalSince1970: 1_000)
+        store.record([T3PendingRequest(id: "r1", thread: "t1", kind: "command", title: "PC", url: nil, server: pc)],
+                     from: pc, at: start)
+        store.record([T3PendingRequest(id: "r2", thread: "t2", kind: "command", title: "Mini", url: nil, server: mini)],
+                     from: mini, at: start.addingTimeInterval(20))
+        suite.expect(store.current(servers: [pc, mini, pc], now: start.addingTimeInterval(25)).map(\.id) == ["r1", "r2"],
+                     "a server read recently keeps its rows, in the order the servers are set up")
+        suite.expect(store.current(servers: [pc, mini], now: start.addingTimeInterval(T3RemoteStore.staleAfter)).map(\.id) == ["r2"],
+                     "a server unread for half a minute loses its rows: they cannot be answered")
+        suite.expect(store.current(servers: [mini], now: start.addingTimeInterval(25)).map(\.id) == ["r2"],
+                     "a server no longer set up shows nothing")
         let message = T3RemoteRequests.message(id: "2", tag: "orchestration.getTurnItem", payload: ["threadId": "t1"])
         let object = (try? JSONSerialization.jsonObject(with: Data(message.utf8))) as? [String: Any]
         suite.expect(object?["id"] as? String == "2" && object?["tag"] as? String == "orchestration.getTurnItem"

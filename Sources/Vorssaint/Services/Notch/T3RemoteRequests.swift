@@ -141,16 +141,36 @@ enum T3RemoteRequests {
 }
 
 /// The last requests read from each remote server, refreshed in the background.
-/// A server that cannot be read keeps its last list, so a dropped poll does
-/// not read as a new request when it comes back.
+/// A server that cannot be read keeps its last list for `staleAfter`, so a
+/// dropped poll does not read as a new request when it comes back; past that
+/// (asleep, off the tailnet) its rows go, since they cannot be answered.
 final class T3RemoteStore {
+    static let staleAfter: TimeInterval = 30
+
     private let lock = NSLock()
     private var lists: [T3Server: [T3PendingRequest]] = [:]
+    /// When each server was last read.
+    private var read: [T3Server: Date] = [:]
     private var polling = false
 
-    var current: [T3PendingRequest] {
-        let servers = Set(T3Server.configured())
-        return lock.withLock { lists.filter { servers.contains($0.key) }.flatMap(\.value) }
+    var current: [T3PendingRequest] { current(servers: T3Server.configured(), now: Date()) }
+
+    /// The rows of `servers` read within `staleAfter` of `now`, in their order.
+    func current(servers: [T3Server], now: Date) -> [T3PendingRequest] {
+        var listed: Set<T3Server> = []
+        return lock.withLock {
+            servers.filter { listed.insert($0).inserted }.flatMap { server -> [T3PendingRequest] in
+                guard let at = read[server], now.timeIntervalSince(at) < Self.staleAfter else { return [] }
+                return lists[server] ?? []
+            }
+        }
+    }
+
+    func record(_ list: [T3PendingRequest], from server: T3Server, at now: Date = Date()) {
+        lock.withLock {
+            lists[server] = list
+            read[server] = now
+        }
     }
 
     func refresh() {
@@ -168,7 +188,7 @@ final class T3RemoteStore {
             for server in servers {
                 let known = lock.withLock { Dictionary((lists[server] ?? []).map { ($0.id, $0) }) { first, _ in first } }
                 if let list = await T3RemoteRequests.poll(server, known: known) {
-                    lock.withLock { lists[server] = list }
+                    record(list, from: server)
                 }
             }
             lock.withLock { polling = false }
