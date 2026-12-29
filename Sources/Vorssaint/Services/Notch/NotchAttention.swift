@@ -131,17 +131,20 @@ final class NotchAttention: ObservableObject {
 
     /// Other machines' T3 requests, read in the background.
     private let remote = T3RemoteStore()
+    /// This Mac's last readable list, on `queue`: one failed read must not drop its rows.
+    private var lastLocal: [T3PendingRequest]?
 
     /// T3's pending requests every two seconds, this Mac's and those of the
     /// servers in `notchT3Remotes`, for as long as it is subscribed.
     func requests() -> AnyPublisher<[T3PendingRequest]?, Never> {
         Timer.publish(every: 2, on: .main, in: .common).autoconnect()
             .receive(on: queue)
-            .map { [remote] _ in
-                remote.refresh()
+            .map { [self] _ in
                 let local = T3ThreadLink.pendingRequests()
-                let others = remote.current
-                return local == nil && others.isEmpty ? nil : (local ?? []) + others
+                guard !T3Server.configured().isEmpty else { return local }
+                remote.refresh()
+                if let local { lastLocal = local }
+                return (lastLocal ?? []) + remote.current
             }
             .receive(on: DispatchQueue.main)
             .eraseToAnyPublisher()

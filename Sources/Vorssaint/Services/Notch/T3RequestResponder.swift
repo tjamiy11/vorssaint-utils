@@ -181,6 +181,8 @@ enum T3RequestResponder {
     /// Runs `body` on a socket to `url`, closed after at most `timeout`.
     static func withSocket<T>(_ url: URL, _ body: @escaping (Socket) async throws -> T) async throws -> T {
         let task = URLSession.shared.webSocketTask(with: url)
+        // T3's thread list arrives as one message, past the 1 MiB default on a busy server.
+        task.maximumMessageSize = 16 << 20
         task.resume()
         defer { task.cancel(with: .normalClosure, reason: nil) }
         // The socket's send and receive ignore task cancellation; closing the

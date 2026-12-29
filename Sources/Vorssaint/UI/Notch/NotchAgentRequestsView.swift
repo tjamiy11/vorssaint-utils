@@ -122,7 +122,7 @@ struct NotchAgentRequestsView: View {
     /// Send, once every question has a choice; the row leaves once T3 has the answers.
     private func sendRow(thread: String, request: String, questions: [T3Question], server: T3Server?) -> some View {
         let chosen = picks[request] ?? [:]
-        let complete = questions.allSatisfy { !(chosen[$0.id] ?? []).isEmpty }
+        let complete = questions.allSatisfy { ($0.multiSelect ? $0.minSelections : 1) <= (chosen[$0.id] ?? []).count }
         let busy = sending.contains(request)
         return HStack(spacing: 6) {
             if let failure = failures[request] {
@@ -139,8 +139,8 @@ struct NotchAgentRequestsView: View {
                 // Labels keep the order T3 offered them in.
                 var answers: [String: Any] = [:]
                 for question in questions {
-                    let labels = question.options.map(\.label).filter { chosen[question.id]?.contains($0) == true }
-                    answers[question.id] = question.multiSelect ? labels : labels.first ?? ""
+                    let picked = question.options.filter { chosen[question.id]?.contains($0.label) == true }.map(\.answer)
+                    answers[question.id] = question.multiSelect ? picked : picked.first ?? ""
                 }
                 send(thread: thread, request: request, .answers(answers), server: server)
             }

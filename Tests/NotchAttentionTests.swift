@@ -61,10 +61,11 @@ enum NotchAttentionTests {
                      == "turn-item:runtime-request:runtime-request%3Aprovider%3Aa%253Ab%3Anative-request%3Ax",
                      "a request's turn item id is encoded as T3 encodes it")
         let command = (try? JSONSerialization.jsonObject(with: Data(#"{"_tag":"Exit","requestId":"2","exit":{"_tag":"Success","value":{"item":{"type":"approval_request","prompt":"ls ~"}}}}"#.utf8))) as? [String: Any] ?? [:]
-        let asked = (try? JSONSerialization.jsonObject(with: Data(#"{"_tag":"Exit","requestId":"3","exit":{"_tag":"Success","value":{"item":{"type":"user_input_request","questions":[{"id":"q","question":"Which?","options":[{"label":"A"}]}]}}}}"#.utf8))) as? [String: Any] ?? [:]
+        let asked = (try? JSONSerialization.jsonObject(with: Data(#"{"_tag":"Exit","requestId":"3","exit":{"_tag":"Success","value":{"item":{"type":"user_input_request","questions":[{"id":"q","question":"Which?","multiSelect":true,"minSelections":2,"options":[{"label":"A"},{"label":"Europe","value":"eu-west"}]}]}}}}"#.utf8))) as? [String: Any] ?? [:]
         suite.expect(T3RemoteRequests.item(inReply: command).detail == "ls ~"
                      && T3RemoteRequests.item(inReply: asked).detail == "Which?"
-                     && T3RemoteRequests.item(inReply: asked).questions.first?.options.map(\.label) == ["A"],
+                     && T3RemoteRequests.item(inReply: asked).questions.first?.options.map(\.answer) == ["A", "eu-west"]
+                     && T3RemoteRequests.item(inReply: asked).questions.first?.minSelections == 2,
                      "a turn item carries the command, or the questions and their choices")
         let defaults = UserDefaults(suiteName: "com.vorssaint.tests.t3-remotes.\(UUID().uuidString)")!
         defaults.set([["origin": "http://100.1.2.4:3773", "environment": "env-pc", "account": "pc"],

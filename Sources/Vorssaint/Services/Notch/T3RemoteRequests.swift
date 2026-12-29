@@ -45,7 +45,8 @@ enum T3RemoteRequests {
             var found: [String: T3PendingRequest] = [:]
             var asked: [String: Waiting] = [:]
             for (index, request) in (waiting ?? []).enumerated() {
-                if let old = known[request.id] {
+                // A request read in full is not asked again; one whose item could not be read is.
+                if let old = known[request.id], !old.detail.isEmpty || !old.questions.isEmpty {
                     found[request.id] = old
                 } else {
                     let id = String(index + 2)

@@ -24,6 +24,10 @@ struct T3Question: Equatable {
     struct Option: Equatable {
         let label: String
         var description = ""
+        /// What T3 takes back when it differs from the label.
+        var value: String?
+
+        var answer: String { value ?? label }
     }
 
     let id: String
@@ -31,6 +35,8 @@ struct T3Question: Equatable {
     var header = ""
     var options: [Option] = []
     var multiSelect = false
+    /// The fewest choices a multiple choice takes.
+    var minSelections = 1
 
     /// T3's `questions` array; empty when unreadable.
     static func list(json: String) -> [T3Question] {
@@ -38,10 +44,13 @@ struct T3Question: Equatable {
         return items.compactMap { item in
             guard let text = item["question"] as? String else { return nil }
             let options = (item["options"] as? [[String: Any]] ?? []).compactMap { option in
-                (option["label"] as? String).map { Option(label: $0, description: option["description"] as? String ?? "") }
+                (option["label"] as? String).map {
+                    Option(label: $0, description: option["description"] as? String ?? "", value: option["value"] as? String)
+                }
             }
             return T3Question(id: item["id"] as? String ?? text, text: text, header: item["header"] as? String ?? "",
-                              options: options, multiSelect: item["multiSelect"] as? Bool ?? false)
+                              options: options, multiSelect: item["multiSelect"] as? Bool ?? false,
+                              minSelections: max(1, item["minSelections"] as? Int ?? 1))
         }
     }
 }
