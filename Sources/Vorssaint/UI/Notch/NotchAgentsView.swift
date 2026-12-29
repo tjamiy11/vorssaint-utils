@@ -9,6 +9,7 @@ struct NotchAgentsView: View {
     @ObservedObject private var usage = AgentUsageService.shared
     @ObservedObject private var accounts = CodexProfileLimitsService.shared
     @ObservedObject private var l10n = L10n.shared
+    @ObservedObject private var attention = NotchAttention.shared
     @Environment(\.notchSettingsPreview) private var preview
     @AppStorage(DefaultsKey.notchAgentsPeriod) private var period = AgentPeriod.today.rawValue
     @AppStorage(DefaultsKey.notchAgentsLimitDisplay) private var display = NotchAgentLimitDisplay.remaining.rawValue
@@ -49,8 +50,12 @@ struct NotchAgentsView: View {
     }
 
     var body: some View {
+        let waiting = preview ? [] : attention.shown
         Group {
-            if !usage.snapshot.loaded && codexAccounts.isEmpty {
+            if !waiting.isEmpty {
+                // What T3 Code waits for comes first, in full.
+                NotchAgentRequestsView(items: waiting) { attention.putAside(waiting) }
+            } else if !usage.snapshot.loaded && codexAccounts.isEmpty {
                 VStack(spacing: 10) {
                     ProgressView().controlSize(.small)
                     Text(text.loading).font(.system(size: 11)).foregroundStyle(.secondary)

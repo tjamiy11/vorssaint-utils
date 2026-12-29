@@ -11,6 +11,8 @@ struct T3PendingRequest: Equatable {
     let kind: String
     let title: String
     let url: URL?
+    /// What it asks: the command, the file it would change, or the question.
+    var detail = ""
 }
 
 /// Finds the T3 Code thread that drives an agent session, so a click on the
@@ -54,14 +56,21 @@ enum T3ThreadLink {
     /// database could not be read, which says nothing about them.
     static func pendingRequests(userData: URL = userData) -> [T3PendingRequest]? {
         rows("""
-            SELECT r.runtime_request_id, r.thread_id, r.kind, t.title
+            SELECT r.runtime_request_id, r.thread_id, r.kind, t.title,
+              COALESCE((SELECT COALESCE(json_extract(i.payload_json, '$.prompt'),
+                                        json_extract(i.payload_json, '$.questions[0].question'))
+                        FROM orchestration_v2_projection_turn_items i
+                        WHERE i.node_id = r.node_id AND i.thread_id = r.thread_id AND json_valid(i.payload_json)
+                          AND i.type = CASE r.kind WHEN 'user_input' THEN 'user_input_request'
+                                                   ELSE 'approval_request' END
+                        LIMIT 1), '')
             FROM orchestration_v2_projection_runtime_requests r
             JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
             WHERE r.status = 'pending' AND t.deleted_at IS NULL AND t.archived_at IS NULL
             ORDER BY r.created_at
-            """, columns: 4, userData: userData)?.map {
+            """, columns: 5, userData: userData)?.map {
             T3PendingRequest(id: $0[0], thread: $0[1], kind: $0[2], title: $0[3],
-                             url: url(thread: $0[1], userData: userData))
+                             url: url(thread: $0[1], userData: userData), detail: $0[4])
         }
     }
 

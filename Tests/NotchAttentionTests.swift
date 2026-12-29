@@ -32,17 +32,25 @@ enum NotchAttentionTests {
               resolved_at TEXT, payload_json TEXT NOT NULL);
             CREATE TABLE orchestration_v2_projection_threads (
               thread_id TEXT PRIMARY KEY, title TEXT NOT NULL, archived_at TEXT, deleted_at TEXT);
+            CREATE TABLE orchestration_v2_projection_turn_items (
+              turn_item_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, node_id TEXT, type TEXT NOT NULL,
+              payload_json TEXT NOT NULL);
             CREATE TABLE orchestration_v2_projection_provider_threads (
               thread_id TEXT, updated_at TEXT, payload_json TEXT);
             INSERT INTO orchestration_v2_projection_threads VALUES
               ('thread:a', 'Fix login', NULL, NULL), ('thread:b', 'Plan trip', NULL, NULL),
               ('thread:gone', 'Deleted', NULL, '2026-12-29'), ('thread:old', 'Archived', '2026-12-29', NULL);
             INSERT INTO orchestration_v2_projection_runtime_requests VALUES
-              ('r2', 'thread:b', 'n', NULL, 'user_input', 'pending', '2026-12-29T10:00:02Z', NULL, '{}'),
-              ('r1', 'thread:a', 'n', NULL, 'command', 'pending', '2026-12-29T10:00:01Z', NULL, '{}'),
+              ('r2', 'thread:b', 'n2', NULL, 'user_input', 'pending', '2026-12-29T10:00:02Z', NULL, '{}'),
+              ('r1', 'thread:a', 'n1', NULL, 'command', 'pending', '2026-12-29T10:00:01Z', NULL, '{}'),
               ('r3', 'thread:a', 'n', NULL, 'command', 'resolved', '2026-12-29T10:00:00Z', NULL, '{}'),
               ('r4', 'thread:gone', 'n', NULL, 'command', 'pending', '2026-12-29T10:00:03Z', NULL, '{}'),
               ('r5', 'thread:old', 'n', NULL, 'file-change', 'pending', '2026-12-29T10:00:04Z', NULL, '{}');
+            INSERT INTO orchestration_v2_projection_turn_items VALUES
+              ('i0', 'thread:a', 'n1', 'command_execution', '{"input":"npm test"}'),
+              ('i1', 'thread:a', 'n1', 'approval_request', '{"prompt":"npm test"}'),
+              ('i2', 'thread:b', 'n2', 'user_input_request', '{"questions":[{"question":"Which city?"}]}'),
+              ('i3', 'thread:a', 'n', 'approval_request', 'not json');
             INSERT INTO orchestration_v2_projection_provider_threads VALUES
               ('thread:a', '1', '{"nativeThreadRef":{"nativeId":"3a34f7f6-d213-44f2-aff1-1b807e326d49"}}');
             """
@@ -50,8 +58,10 @@ enum NotchAttentionTests {
         let pending = T3ThreadLink.pendingRequests(userData: folder)
         suite.expect(pending?.map(\.id) == ["r1", "r2"], "only live threads' pending requests are read, oldest first")
         suite.expect(pending?.first == T3PendingRequest(id: "r1", thread: "thread:a", kind: "command", title: "Fix login",
-                                                        url: URL(string: "t3code://threads/env-1/thread%3Aa")),
-                     "a pending request carries its thread's title and link")
+                                                        url: URL(string: "t3code://threads/env-1/thread%3Aa"),
+                                                        detail: "npm test"),
+                     "a pending request carries its thread's title, link and command")
+        suite.expect(pending?.last?.detail == "Which city?", "a pending question carries its question")
         let thread = T3ThreadLink.thread(forSessionLog: "/tmp/3a34f7f6-d213-44f2-aff1-1b807e326d49.jsonl", userData: folder)
         suite.expect(thread?.id == "thread:a" && thread?.title == "Fix login"
                      && thread?.url?.absoluteString == "t3code://threads/env-1/thread%3Aa",
@@ -62,6 +72,15 @@ enum NotchAttentionTests {
         func request(_ id: String, _ thread: String, kind: String = "command") -> T3PendingRequest {
             T3PendingRequest(id: id, thread: thread, kind: kind, title: thread, url: nil)
         }
+        let attention = NotchAttention()
+        _ = attention.update([request("r1", "a")])
+        suite.expect(attention.shown.map(\.request) == ["r1"], "a waiting request is shown in full")
+        attention.putAside(attention.shown)
+        _ = attention.update([request("r1", "a")])
+        suite.expect(attention.shown.isEmpty, "a request put aside stays aside while it waits")
+        _ = attention.update([request("r2", "a")])
+        suite.expect(attention.shown.map(\.request) == ["r2"] && attention.setAside.isEmpty,
+                     "the thread's next request shows again, and resolved ones are forgotten")
         let start = Date(timeIntervalSince1970: 1_000_000)
         var list = NotchAttentionList()
         list.finish(id: "a", title: "a", url: nil, now: start)

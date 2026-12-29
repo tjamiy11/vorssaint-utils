@@ -14,6 +14,12 @@ struct NotchAttentionItem: Identifiable, Equatable {
     let title: String
     let url: URL?
     var expires: Date?
+    /// The request's command, file or question; empty for a finished turn.
+    var detail = ""
+    /// T3's id for the request shown; nil for a finished turn.
+    var request: String?
+
+    var waits: Bool { kind != .finished }
 
     var label: String {
         switch kind {
@@ -42,7 +48,8 @@ struct NotchAttentionList: Equatable {
         var new: [NotchAttentionItem] = []
         for request in requests {
             let row = NotchAttentionItem(id: request.thread, kind: request.kind == "user_input" ? .question : .approval,
-                                         title: request.title, url: request.url)
+                                         title: request.title, url: request.url, detail: request.detail,
+                                         request: request.id)
             if !rows.contains(where: { $0.id == row.id }) { rows.append(row) }
             if !seen.contains(request.id) { new.append(row) }
         }
@@ -88,6 +95,17 @@ final class NotchAttention: ObservableObject {
     static let shared = NotchAttention()
 
     @Published private(set) var list = NotchAttentionList()
+    /// Requests the person put aside for the usual cards, until T3 resolves them.
+    @Published private(set) var setAside: Set<String> = []
+
+    /// The requests still to show in full.
+    var shown: [NotchAttentionItem] {
+        list.items.filter { $0.waits && !setAside.contains($0.request ?? $0.id) }
+    }
+
+    func putAside(_ items: [NotchAttentionItem]) {
+        setAside.formUnion(items.map { $0.request ?? $0.id })
+    }
     private let queue = DispatchQueue(label: "com.vorssaint.t3-attention", qos: .utility)
 
     /// T3's pending requests every two seconds, for as long as it is subscribed.
@@ -105,6 +123,10 @@ final class NotchAttention: ObservableObject {
         next.expire(now: now)
         let new = requests.map { next.sync($0) } ?? []
         if next != list { list = next }
+        if let requests {
+            let kept = setAside.intersection(requests.map(\.id))
+            if kept != setAside { setAside = kept }
+        }
         return new
     }
 
