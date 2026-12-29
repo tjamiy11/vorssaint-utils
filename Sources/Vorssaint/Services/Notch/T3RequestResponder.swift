@@ -31,11 +31,17 @@ enum T3RequestResponder {
         await respond(thread: thread, request: request, reply: .decision(decision), userData: userData)
     }
 
-    static func respond(thread: String, request: String, reply: Reply,
+    /// `server` names another machine's T3, from `notchT3Remotes`; nil is this Mac's.
+    static func respond(thread: String, request: String, reply: Reply, server: T3Server? = nil,
                         userData: URL = T3ThreadLink.userData) async -> String? {
+        let account = server?.account ?? keychainAccount
         // The Keychain can be slow, or ask; never on the main thread.
-        guard let token = await Task.detached(operation: { Self.token() }).value else { return "No T3 login in the Keychain" }
-        guard let base = serverBase(userData: userData) else { return "T3 is not running" }
+        guard let token = await Task.detached(operation: { Self.token(account: account) }).value
+        else { return "No T3 login in the Keychain" }
+        // A remote token goes only to the address it was set up for.
+        guard let base = server.map({ $0.origin }) ?? serverBase(userData: userData),
+              server.map({ T3Server.configured().contains($0) }) ?? true
+        else { return "T3 is not running" }
         do {
             let ticket = try await webSocketTicket(base: base, token: token)
             guard let url = socketURL(base: base, ticket: ticket) else { return "T3 address unreadable" }
@@ -134,7 +140,7 @@ enum T3RequestResponder {
         let errorDescription: String?
     }
 
-    private static func webSocketTicket(base: URL, token: String) async throws -> String {
+    static func webSocketTicket(base: URL, token: String) async throws -> String {
         var request = URLRequest(url: base.appendingPathComponent("api/auth/websocket-ticket/rpc"), timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -148,25 +154,40 @@ enum T3RequestResponder {
     }
 
     private static func send(_ message: String, to url: URL) async throws -> String {
+        try await withSocket(url) { socket in
+            try await socket.send(message)
+            while true {
+                let text = try await socket.receive()
+                if isReply(text) { return text }
+            }
+        }
+    }
+
+    /// One open RPC socket, for `withSocket`.
+    struct Socket {
+        fileprivate let task: URLSessionWebSocketTask
+
+        func send(_ text: String) async throws { try await task.send(.string(text)) }
+
+        func receive() async throws -> String {
+            switch try await task.receive() {
+            case .string(let string): return string
+            case .data(let data): return String(decoding: data, as: UTF8.self)
+            @unknown default: return ""
+            }
+        }
+    }
+
+    /// Runs `body` on a socket to `url`, closed after at most `timeout`.
+    static func withSocket<T>(_ url: URL, _ body: @escaping (Socket) async throws -> T) async throws -> T {
         let task = URLSession.shared.webSocketTask(with: url)
         task.resume()
         defer { task.cancel(with: .normalClosure, reason: nil) }
         // The socket's send and receive ignore task cancellation; closing the
         // socket is what ends them, on a timeout or when the caller gives up.
         return try await withTaskCancellationHandler {
-          try await withThrowingTaskGroup(of: String.self) { group in
-            group.addTask {
-                try await task.send(.string(message))
-                while true {
-                    let text: String
-                    switch try await task.receive() {
-                    case .string(let string): text = string
-                    case .data(let data): text = String(decoding: data, as: UTF8.self)
-                    @unknown default: continue
-                    }
-                    if isReply(text) { return text }
-                }
-            }
+          try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await body(Socket(task: task)) }
             group.addTask {
                 try await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
                 task.cancel(with: .goingAway, reason: nil)
@@ -184,10 +205,10 @@ enum T3RequestResponder {
         }
     }
 
-    static func token() -> String? {
+    static func token(account: String = keychainAccount) -> String? {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrService as String: keychainService,
-                                    kSecAttrAccount as String: keychainAccount,
+                                    kSecAttrAccount as String: account,
                                     kSecReturnData as String: true,
                                     kSecMatchLimit as String: kSecMatchLimitOne]
         var result: CFTypeRef?

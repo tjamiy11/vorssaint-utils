@@ -20,6 +20,8 @@ struct NotchAttentionItem: Identifiable, Equatable {
     var request: String?
     /// A question's parts and choices.
     var questions: [T3Question] = []
+    /// Where the request is answered; nil for this Mac's T3.
+    var server: T3Server?
 
     var waits: Bool { kind != .finished }
     /// One per request, where `id` is one per thread.
@@ -68,7 +70,7 @@ struct NotchAttentionList: Equatable {
         for request in requests {
             let row = NotchAttentionItem(id: request.thread, kind: request.kind == "user_input" ? .question : .approval,
                                          title: request.title, url: request.url, detail: request.detail,
-                                         request: request.id, questions: request.questions)
+                                         request: request.id, questions: request.questions, server: request.server)
             rows.append(row)
             if !seen.contains(request.id) { new.append(row) }
         }
@@ -127,11 +129,20 @@ final class NotchAttention: ObservableObject {
     }
     private let queue = DispatchQueue(label: "com.vorssaint.t3-attention", qos: .utility)
 
-    /// T3's pending requests every two seconds, for as long as it is subscribed.
+    /// Other machines' T3 requests, read in the background.
+    private let remote = T3RemoteStore()
+
+    /// T3's pending requests every two seconds, this Mac's and those of the
+    /// servers in `notchT3Remotes`, for as long as it is subscribed.
     func requests() -> AnyPublisher<[T3PendingRequest]?, Never> {
         Timer.publish(every: 2, on: .main, in: .common).autoconnect()
             .receive(on: queue)
-            .map { _ in T3ThreadLink.pendingRequests() }
+            .map { [remote] _ in
+                remote.refresh()
+                let local = T3ThreadLink.pendingRequests()
+                let others = remote.current
+                return local == nil && others.isEmpty ? nil : (local ?? []) + others
+            }
             .receive(on: DispatchQueue.main)
             .eraseToAnyPublisher()
     }

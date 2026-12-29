@@ -13,6 +13,7 @@ enum NotchAttentionTests {
         opening(suite)
         finishedLogs(suite)
         responder(suite)
+        remote(suite)
         layout(suite)
     }
 
@@ -45,6 +46,38 @@ enum NotchAttentionTests {
                      "only a question whose every part has choices is answered in the island")
         suite.expect(L.height(of: pick, width: 400) == L.titleRow + L.rowGap + L.detailLine + 2 * L.option
                      + L.rowGap + L.buttons, "a question is as tall as its text, its choices and Send")
+    }
+
+    private static func remote(_ suite: TestSuite) {
+        let shell = #"{"_tag":"Chunk","requestId":"1","values":[{"kind":"snapshot","snapshot":{"threads":[{"id":"t1","title":"Build","pendingRuntimeRequest":{"id":"r:b","kind":"command","createdAt":"2026-12-29T10:00:02Z"},"deletedAt":null,"archivedAt":null},{"id":"t2","title":"Ask","pendingRuntimeRequest":{"id":"r:a","kind":"user_input","createdAt":"2026-12-29T10:00:01Z"},"deletedAt":null,"archivedAt":null},{"id":"t3","title":"Idle","pendingRuntimeRequest":null},{"id":"t4","title":"Gone","pendingRuntimeRequest":{"id":"r:c","kind":"command","createdAt":"2026-12-29T10:00:03Z"},"deletedAt":"2026-12-29T11:00:00Z"}]}},{"kind":"snapshot","snapshot":{"threads":[],"projects":[]}}]}"#
+        suite.expect(T3RemoteRequests.pending(inShell: shell)
+                     == [.init(id: "r:a", thread: "t2", kind: "user_input", title: "Ask"),
+                         .init(id: "r:b", thread: "t1", kind: "command", title: "Build")],
+                     "the thread list names live threads' pending requests, oldest first")
+        suite.expect(T3RemoteRequests.pending(inShell: #"{"_tag":"Chunk","requestId":"1","values":[{"kind":"thread.updated"}]}"#) == nil
+                     && T3RemoteRequests.pending(inShell: #"{"_tag":"Exit","requestId":"2"}"#) == nil,
+                     "only the list's snapshot is read")
+        suite.expect(T3RemoteRequests.itemID(request: "runtime-request:provider:a%3Ab:native-request:x")
+                     == "turn-item:runtime-request:runtime-request%3Aprovider%3Aa%253Ab%3Anative-request%3Ax",
+                     "a request's turn item id is encoded as T3 encodes it")
+        let command = (try? JSONSerialization.jsonObject(with: Data(#"{"_tag":"Exit","requestId":"2","exit":{"_tag":"Success","value":{"item":{"type":"approval_request","prompt":"ls ~"}}}}"#.utf8))) as? [String: Any] ?? [:]
+        let asked = (try? JSONSerialization.jsonObject(with: Data(#"{"_tag":"Exit","requestId":"3","exit":{"_tag":"Success","value":{"item":{"type":"user_input_request","questions":[{"id":"q","question":"Which?","options":[{"label":"A"}]}]}}}}"#.utf8))) as? [String: Any] ?? [:]
+        suite.expect(T3RemoteRequests.item(inReply: command).detail == "ls ~"
+                     && T3RemoteRequests.item(inReply: asked).detail == "Which?"
+                     && T3RemoteRequests.item(inReply: asked).questions.first?.options.map(\.label) == ["A"],
+                     "a turn item carries the command, or the questions and their choices")
+        let defaults = UserDefaults(suiteName: "com.vorssaint.tests.t3-remotes.\(UUID().uuidString)")!
+        defaults.set([["origin": "http://100.1.2.4:3773", "environment": "env-pc", "account": "pc"],
+                      ["origin": "ftp://x", "environment": "e", "account": "a"],
+                      ["origin": "http://100.1.2.5:3773", "account": "a"]], forKey: T3Server.defaultsKey)
+        suite.expect(T3Server.configured(defaults)
+                     == [T3Server(origin: URL(string: "http://100.1.2.4:3773")!, environment: "env-pc", account: "pc")],
+                     "a remote server needs an http address, its environment and a Keychain account")
+        let message = T3RemoteRequests.message(id: "2", tag: "orchestration.getTurnItem", payload: ["threadId": "t1"])
+        let object = (try? JSONSerialization.jsonObject(with: Data(message.utf8))) as? [String: Any]
+        suite.expect(object?["id"] as? String == "2" && object?["tag"] as? String == "orchestration.getTurnItem"
+                     && (object?["payload"] as? [String: Any])?["threadId"] as? String == "t1",
+                     "a remote read is an RPC request of its own")
     }
 
     private static func responder(_ suite: TestSuite) {

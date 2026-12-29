@@ -15,6 +15,8 @@ struct T3PendingRequest: Equatable {
     var detail = ""
     /// A question's parts, with the choices it offers.
     var questions: [T3Question] = []
+    /// The T3 server on another machine that asks; nil for this Mac's own.
+    var server: T3Server?
 }
 
 /// One question T3 Code asks, with its choices.

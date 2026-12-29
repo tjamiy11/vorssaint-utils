@@ -61,7 +61,7 @@ struct NotchAgentRequestsView: View {
             .frame(height: NotchRequestLayout.titleRow)
             if item.answersHere, let request = item.request {
                 ForEach(item.questions, id: \.id) { question($0, request: request) }
-                sendRow(thread: item.id, request: request, questions: item.questions)
+                sendRow(thread: item.id, request: request, questions: item.questions, server: item.server)
             } else if lines > 0 {
                 Text(item.detail)
                     .font(.system(size: 11, design: item.kind == .question ? .default : .monospaced))
@@ -76,7 +76,7 @@ struct NotchAgentRequestsView: View {
                     .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             if item.decides, let request = item.request {
-                decisionRow(thread: item.id, request: request)
+                decisionRow(thread: item.id, request: request, server: item.server)
             }
         }
         .accessibilityElement(children: .contain)
@@ -120,7 +120,7 @@ struct NotchAgentRequestsView: View {
     }
 
     /// Send, once every question has a choice; the row leaves once T3 has the answers.
-    private func sendRow(thread: String, request: String, questions: [T3Question]) -> some View {
+    private func sendRow(thread: String, request: String, questions: [T3Question], server: T3Server?) -> some View {
         let chosen = picks[request] ?? [:]
         let complete = questions.allSatisfy { !(chosen[$0.id] ?? []).isEmpty }
         let busy = sending.contains(request)
@@ -142,14 +142,14 @@ struct NotchAgentRequestsView: View {
                     let labels = question.options.map(\.label).filter { chosen[question.id]?.contains($0) == true }
                     answers[question.id] = question.multiSelect ? labels : labels.first ?? ""
                 }
-                send(thread: thread, request: request, .answers(answers))
+                send(thread: thread, request: request, .answers(answers), server: server)
             }
         }
         .frame(height: NotchRequestLayout.buttons)
     }
 
     /// Approve and Decline, sent straight to T3; the row leaves once T3 has it.
-    private func decisionRow(thread: String, request: String) -> some View {
+    private func decisionRow(thread: String, request: String, server: T3Server?) -> some View {
         let busy = sending.contains(request)
         return HStack(spacing: 6) {
             if let failure = failures[request] {
@@ -163,10 +163,10 @@ struct NotchAgentRequestsView: View {
             }
             Spacer(minLength: 4)
             decisionButton("Decline", fill: .white.opacity(0.14), busy: busy) {
-                send(thread: thread, request: request, .decision(.decline))
+                send(thread: thread, request: request, .decision(.decline), server: server)
             }
             decisionButton("Approve", fill: .green.opacity(0.8), busy: busy) {
-                send(thread: thread, request: request, .decision(.accept))
+                send(thread: thread, request: request, .decision(.accept), server: server)
             }
         }
         .frame(height: NotchRequestLayout.buttons)
@@ -187,13 +187,13 @@ struct NotchAgentRequestsView: View {
         .fixedSize()
     }
 
-    private func send(thread: String, request: String, _ reply: T3RequestResponder.Reply) {
+    private func send(thread: String, request: String, _ reply: T3RequestResponder.Reply, server: T3Server?) {
         // One answer per request: the buttons stay off until T3's next poll
         // takes the row away, and come back only if sending failed.
         guard sending.insert(request).inserted else { return }
         failures[request] = nil
         Task { @MainActor in
-            let failure = await T3RequestResponder.respond(thread: thread, request: request, reply: reply)
+            let failure = await T3RequestResponder.respond(thread: thread, request: request, reply: reply, server: server)
             guard let failure else { return }
             sending.remove(request)
             failures[request] = failure
