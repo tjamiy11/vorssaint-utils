@@ -38,10 +38,11 @@ struct T3Question: Equatable {
     /// The fewest choices a multiple choice takes.
     var minSelections = 1
 
-    /// T3's `questions` array; empty when unreadable.
+    /// T3's `questions` array; empty when it or any question in it is unreadable,
+    /// so a request is never answered in part.
     static func list(json: String) -> [T3Question] {
         guard let items = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [[String: Any]] else { return [] }
-        return items.compactMap { item in
+        let questions = items.map { item -> T3Question? in
             guard let text = item["question"] as? String else { return nil }
             let options = (item["options"] as? [[String: Any]] ?? []).compactMap { option in
                 (option["label"] as? String).map {
@@ -50,8 +51,9 @@ struct T3Question: Equatable {
             }
             return T3Question(id: item["id"] as? String ?? text, text: text, header: item["header"] as? String ?? "",
                               options: options, multiSelect: item["multiSelect"] as? Bool ?? false,
-                              minSelections: max(1, item["minSelections"] as? Int ?? 1))
+                              minSelections: max(1, min(options.count, item["minSelections"] as? Int ?? 1)))
         }
+        return questions.contains(where: { $0 == nil }) ? [] : questions.compactMap { $0 }
     }
 }
 

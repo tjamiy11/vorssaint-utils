@@ -141,9 +141,9 @@ final class NotchAttention: ObservableObject {
             .receive(on: queue)
             .map { [self] _ in
                 let local = T3ThreadLink.pendingRequests()
+                if let local { lastLocal = local }
                 guard !T3Server.configured().isEmpty else { return local }
                 remote.refresh()
-                if let local { lastLocal = local }
                 return (lastLocal ?? []) + remote.current
             }
             .receive(on: DispatchQueue.main)

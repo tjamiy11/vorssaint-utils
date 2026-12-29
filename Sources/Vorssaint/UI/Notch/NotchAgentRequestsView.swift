@@ -114,6 +114,7 @@ struct NotchAgentRequestsView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(sending.contains(request))
                 .help(option.description.isEmpty ? option.label : option.description)
             }
         }

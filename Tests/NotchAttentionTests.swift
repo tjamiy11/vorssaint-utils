@@ -60,6 +60,20 @@ enum NotchAttentionTests {
         suite.expect(T3RemoteRequests.itemID(request: "runtime-request:provider:a%3Ab:native-request:x")
                      == "turn-item:runtime-request:runtime-request%3Aprovider%3Aa%253Ab%3Anative-request%3Ax",
                      "a request's turn item id is encoded as T3 encodes it")
+        suite.expect(T3RemoteRequests.itemID(request: "é1") == "turn-item:runtime-request:%C3%A91",
+                     "letters outside ASCII are encoded, as encodeURIComponent does")
+        suite.expect(T3RemoteRequests.refused(#"{"_tag":"Exit","requestId":"1","exit":{"_tag":"Failure"}}"#)
+                     && !T3RemoteRequests.refused(#"{"_tag":"Exit","requestId":"2"}"#)
+                     && !T3RemoteRequests.refused(#"{"_tag":"Chunk","requestId":"1"}"#),
+                     "an ended thread-list request stops the poll")
+        let capped = T3Question.list(json: #"[{"id":"q","question":"Which?","multiSelect":true,"minSelections":5,"options":[{"label":"A"},{"label":"B"}]}]"#)
+        suite.expect(capped.first?.minSelections == 2, "a minimum pick count never exceeds the options offered")
+        suite.expect(T3Question.list(json: #"[{"id":"q","question":"Which?","options":[{"label":"A"}]},{"id":"r","options":[]}]"#).isEmpty,
+                     "one unreadable question leaves the whole request to T3")
+        let partial = (try? JSONSerialization.jsonObject(with: Data(#"{"_tag":"Exit","requestId":"2","exit":{"_tag":"Success","value":{"item":{"type":"user_input_request","questions":[{"id":"q","question":"Which?","options":[{"label":"A"}]},{"id":"r"}]}}}}"#.utf8))) as? [String: Any] ?? [:]
+        suite.expect(T3RemoteRequests.item(inReply: partial).questions.isEmpty
+                     && T3RemoteRequests.item(inReply: partial).detail == "Which?",
+                     "a request left to T3 still shows its readable question text")
         let command = (try? JSONSerialization.jsonObject(with: Data(#"{"_tag":"Exit","requestId":"2","exit":{"_tag":"Success","value":{"item":{"type":"approval_request","prompt":"ls ~"}}}}"#.utf8))) as? [String: Any] ?? [:]
         let asked = (try? JSONSerialization.jsonObject(with: Data(#"{"_tag":"Exit","requestId":"3","exit":{"_tag":"Success","value":{"item":{"type":"user_input_request","questions":[{"id":"q","question":"Which?","multiSelect":true,"minSelections":2,"options":[{"label":"A"},{"label":"Europe","value":"eu-west"}]}]}}}}"#.utf8))) as? [String: Any] ?? [:]
         suite.expect(T3RemoteRequests.item(inReply: command).detail == "ls ~"

@@ -41,7 +41,11 @@ enum T3RemoteRequests {
         return try? await T3RequestResponder.withSocket(url) { socket in
             try await socket.send(message(id: "1", tag: "orchestration.subscribeShell", payload: [:]))
             var waiting: [Waiting]?
-            while waiting == nil { waiting = pending(inShell: try await socket.receive()) }
+            while waiting == nil {
+                let text = try await socket.receive()
+                if refused(text) { throw URLError(.badServerResponse) }
+                waiting = pending(inShell: text)
+            }
             var found: [String: T3PendingRequest] = [:]
             var asked: [String: Waiting] = [:]
             for (index, request) in (waiting ?? []).enumerated() {
@@ -101,9 +105,15 @@ enum T3RemoteRequests {
         return found.sorted { $0.created < $1.created }.map(\.request)
     }
 
+    /// True when the server ended the thread-list request instead of sending it.
+    static func refused(_ text: String) -> Bool {
+        guard let object = json(text) else { return false }
+        return object["_tag"] as? String == "Exit" && object["requestId"] as? String == "1"
+    }
+
     /// T3 names a request's turn item after the request, percent-encoded as JavaScript's encodeURIComponent does.
     static func itemID(request: String) -> String {
-        let kept = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.!~*'()"))
+        let kept = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
         return "turn-item:runtime-request:" + (request.addingPercentEncoding(withAllowedCharacters: kept) ?? request)
     }
 
@@ -114,7 +124,8 @@ enum T3RemoteRequests {
         let raw = item["questions"] as? [[String: Any]] ?? []
         let questions = (try? JSONSerialization.data(withJSONObject: raw))
             .map { T3Question.list(json: String(decoding: $0, as: UTF8.self)) } ?? []
-        let detail = item["prompt"] as? String ?? questions.map(\.text).joined(separator: "\n")
+        let detail = item["prompt"] as? String
+            ?? raw.compactMap { $0["question"] as? String }.joined(separator: "\n")
         return (detail, questions)
     }
 
