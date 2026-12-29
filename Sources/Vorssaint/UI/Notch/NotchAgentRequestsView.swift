@@ -115,7 +115,8 @@ struct NotchAgentRequestsView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(sending.contains(request))
-                .help(option.description.isEmpty ? option.label : option.description)
+                // The full label, since the row cuts a long one.
+                .help(option.description.isEmpty ? option.label : option.label + "\n" + option.description)
             }
         }
     }
@@ -123,7 +124,7 @@ struct NotchAgentRequestsView: View {
     /// Send, once every question has a choice; the row leaves once T3 has the answers.
     private func sendRow(thread: String, request: String, questions: [T3Question], server: T3Server?) -> some View {
         let chosen = picks[request] ?? [:]
-        let complete = questions.allSatisfy { ($0.multiSelect ? $0.minSelections : 1) <= (chosen[$0.id] ?? []).count }
+        let complete = questions.allSatisfy { $0.accepts((chosen[$0.id] ?? []).count) }
         let busy = sending.contains(request)
         return HStack(spacing: 6) {
             if let failure = failures[request] {

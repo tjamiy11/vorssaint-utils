@@ -66,8 +66,12 @@ enum NotchAttentionTests {
                      && !T3RemoteRequests.refused(#"{"_tag":"Exit","requestId":"2"}"#)
                      && !T3RemoteRequests.refused(#"{"_tag":"Chunk","requestId":"1"}"#),
                      "an ended thread-list request stops the poll")
-        let capped = T3Question.list(json: #"[{"id":"q","question":"Which?","multiSelect":true,"minSelections":5,"options":[{"label":"A"},{"label":"B"}]}]"#)
-        suite.expect(capped.first?.minSelections == 2, "a minimum pick count never exceeds the options offered")
+        suite.expect(T3Question.list(json: #"[{"id":"q","question":"Which?","multiSelect":true,"required":true,"minSelections":5,"options":[{"label":"A"},{"label":"B"}]}]"#).isEmpty,
+                     "a minimum the choices cannot meet leaves the request to T3")
+        let picks = T3Question.list(json: #"[{"id":"q","question":"Which?","multiSelect":true,"minSelections":2,"options":[{"label":"A"},{"label":"B"}]},{"id":"r","question":"Which?","multiSelect":true,"required":true,"minSelections":2,"options":[{"label":"A"},{"label":"B"}]},{"id":"s","question":"Any?","multiSelect":true,"required":true,"options":[{"label":"A"}]},{"id":"t","question":"One?","options":[{"label":"C"}]}]"#)
+        suite.expect(picks.map { [0, 1, 2].map($0.accepts) }
+                     == [[true, false, true], [false, false, true], [false, true, true], [false, true, true]],
+                     "an optional multiple choice takes none or its minimum, a required one its minimum, a single choice one")
         suite.expect(T3Question.list(json: #"[{"id":"q","question":"Which?","options":[{"label":"A"}]},{"id":"r","options":[]}]"#).isEmpty,
                      "one unreadable question leaves the whole request to T3")
         let partial = (try? JSONSerialization.jsonObject(with: Data(#"{"_tag":"Exit","requestId":"2","exit":{"_tag":"Success","value":{"item":{"type":"user_input_request","questions":[{"id":"q","question":"Which?","options":[{"label":"A"}]},{"id":"r"}]}}}}"#.utf8))) as? [String: Any] ?? [:]
@@ -75,7 +79,7 @@ enum NotchAttentionTests {
                      && T3RemoteRequests.item(inReply: partial).detail == "Which?",
                      "a request left to T3 still shows its readable question text")
         let command = (try? JSONSerialization.jsonObject(with: Data(#"{"_tag":"Exit","requestId":"2","exit":{"_tag":"Success","value":{"item":{"type":"approval_request","prompt":"ls ~"}}}}"#.utf8))) as? [String: Any] ?? [:]
-        let asked = (try? JSONSerialization.jsonObject(with: Data(#"{"_tag":"Exit","requestId":"3","exit":{"_tag":"Success","value":{"item":{"type":"user_input_request","questions":[{"id":"q","question":"Which?","multiSelect":true,"minSelections":2,"options":[{"label":"A"},{"label":"Europe","value":"eu-west"}]}]}}}}"#.utf8))) as? [String: Any] ?? [:]
+        let asked = (try? JSONSerialization.jsonObject(with: Data(#"{"_tag":"Exit","requestId":"3","exit":{"_tag":"Success","value":{"item":{"type":"user_input_request","questions":[{"id":"q","question":"Which?","multiSelect":true,"required":true,"minSelections":2,"options":[{"label":"A"},{"label":"Europe","value":"eu-west"}]}]}}}}"#.utf8))) as? [String: Any] ?? [:]
         suite.expect(T3RemoteRequests.item(inReply: command).detail == "ls ~"
                      && T3RemoteRequests.item(inReply: asked).detail == "Which?"
                      && T3RemoteRequests.item(inReply: asked).questions.first?.options.map(\.answer) == ["A", "eu-west"]
@@ -84,7 +88,9 @@ enum NotchAttentionTests {
         let defaults = UserDefaults(suiteName: "com.vorssaint.tests.t3-remotes.\(UUID().uuidString)")!
         defaults.set([["origin": "http://100.1.2.4:3773", "environment": "env-pc", "account": "pc"],
                       ["origin": "ftp://x", "environment": "e", "account": "a"],
-                      ["origin": "http://100.1.2.5:3773", "account": "a"]], forKey: T3Server.defaultsKey)
+                      ["origin": "http://100.1.2.5:3773", "account": "a"],
+                      ["origin": "http://100.1.2.7:3773", "environment": "e", "account": T3RequestResponder.keychainAccount]],
+                     forKey: T3Server.defaultsKey)
         suite.expect(T3Server.configured(defaults)
                      == [T3Server(origin: URL(string: "http://100.1.2.4:3773")!, environment: "env-pc", account: "pc")],
                      "a remote server needs an http address, its environment and a Keychain account")

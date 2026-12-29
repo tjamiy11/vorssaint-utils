@@ -35,8 +35,13 @@ struct T3Question: Equatable {
     var header = ""
     var options: [Option] = []
     var multiSelect = false
-    /// The fewest choices a multiple choice takes.
+    /// The fewest choices an answer with any choice takes.
     var minSelections = 1
+    /// A multiple choice that is not required may be answered with none.
+    var mayBeEmpty = false
+
+    /// Whether `count` choices answer it, as T3 judges an answer.
+    func accepts(_ count: Int) -> Bool { count == 0 ? mayBeEmpty : count >= minSelections }
 
     /// T3's `questions` array; empty when it or any question in it is unreadable,
     /// so a request is never answered in part.
@@ -49,9 +54,13 @@ struct T3Question: Equatable {
                     Option(label: $0, description: option["description"] as? String ?? "", value: option["value"] as? String)
                 }
             }
+            let multiSelect = item["multiSelect"] as? Bool ?? false
+            let least = multiSelect ? max(1, item["minSelections"] as? Int ?? 1) : 1
+            // A minimum the choices cannot meet is left to T3.
+            guard options.isEmpty || least <= options.count else { return nil }
             return T3Question(id: item["id"] as? String ?? text, text: text, header: item["header"] as? String ?? "",
-                              options: options, multiSelect: item["multiSelect"] as? Bool ?? false,
-                              minSelections: max(1, min(options.count, item["minSelections"] as? Int ?? 1)))
+                              options: options, multiSelect: multiSelect, minSelections: least,
+                              mayBeEmpty: multiSelect && item["required"] as? Bool != true)
         }
         return questions.contains(where: { $0 == nil }) ? [] : questions.compactMap { $0 }
     }

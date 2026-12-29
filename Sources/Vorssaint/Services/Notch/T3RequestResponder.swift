@@ -25,12 +25,7 @@ enum T3RequestResponder {
     static let keychainAccount = "notch"
     static let timeout: TimeInterval = 10
 
-    /// Sends the decision; nil on success, otherwise what went wrong, in a few words.
-    static func respond(thread: String, request: String, decision: Decision,
-                        userData: URL = T3ThreadLink.userData) async -> String? {
-        await respond(thread: thread, request: request, reply: .decision(decision), userData: userData)
-    }
-
+    /// Sends the reply; nil on success, otherwise what went wrong, in a few words.
     /// `server` names another machine's T3, from `notchT3Remotes`; nil is this Mac's.
     static func respond(thread: String, request: String, reply: Reply, server: T3Server? = nil,
                         userData: URL = T3ThreadLink.userData) async -> String? {

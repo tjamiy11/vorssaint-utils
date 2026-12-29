@@ -7,6 +7,7 @@ import Foundation
 /// Set with
 /// `defaults write com.vorssaint.utils notchT3Remotes -array '{origin="http://host:3773"; environment="<id>"; account="<name>";}'`,
 /// where `account` names the token in the Keychain under `T3RequestResponder.keychainService`.
+/// `notch` is this Mac's own token, so an entry naming it is ignored.
 struct T3Server: Hashable {
     static let defaultsKey = "notchT3Remotes"
 
@@ -20,7 +21,9 @@ struct T3Server: Hashable {
             guard let text = entry["origin"], let origin = URL(string: text),
                   ["http", "https"].contains(origin.scheme ?? ""), origin.host != nil,
                   let environment = entry["environment"], !environment.isEmpty,
-                  let account = entry["account"], !account.isEmpty
+                  let account = entry["account"], !account.isEmpty,
+                  // This Mac's own token never goes to another machine.
+                  account != T3RequestResponder.keychainAccount
             else { return nil }
             return T3Server(origin: origin, environment: environment, account: account)
         }
